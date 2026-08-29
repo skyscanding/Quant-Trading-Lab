@@ -1,0 +1,229 @@
+# News_agent — One-Month Development Plan (M1 → M4 + Autonomy)
+
+> Drafted 2026-08-29. Successor document to [WORKSPACE_INSPECTION.md](WORKSPACE_INSPECTION.md)
+> (locked decisions + M0–M4 roadmap). M0 is **done and hardened** (52 tests green:
+> concurrent ingestion, multi-provider LLM ranking, SQLite + JSONL audit, SSRF guard,
+> `news_YYYY-MM-DD.json` export contract preserved).
+>
+> Development cycle: **Mon 2026-09-01 → Fri 2026-09-26** (4 weeks), weekend of
+> 09-27/28 as buffer. Built with Claude Code (Opus 4.8 / Opus 5 default; **Fable 5**
+> for tasks marked `[FABLE]`).
+
+---
+
+## 0. Scope recap & new requirements
+
+**Locked (from WORKSPACE_INSPECTION):**
+- Alerts-only. The agent never places live trades. Optional shadow *paper* track for track record.
+- Asset classes: US equities & ETFs, FX, options on those underlyings.
+- Reuse existing keys (Finnhub, DeepSeek, Alpaca, GNews); willing to pay for better data.
+- Macro tracking: rates, NFP, CPI/FOMC, wars, geopolitics.
+- UI: local Qt desktop app (PySide6, LGPL). OpenBB stays a separate process (AGPL).
+- Discipline: **LLM proposes, deterministic firewall disposes.** LLM never in the numeric scoring path. Everything audited.
+
+**New requirements (this plan):**
+1. **Multi-LLM support** — pluggable API keys, different models per analysis role, hot-swappable at runtime, per-call cost ledger, fallback chains.
+2. **Autonomy layer** — the system deploys its own scheduled tasks, decides what areas to focus on, adjusts analysis/strategy aggressiveness (within hard firewall limits), and runs backtests automatically to validate itself.
+3. **One-month cycle**, workload sized for Claude Code multi-agent development (parallel workstreams, not single-developer pacing).
+
+**Model marking convention** (used on every task below):
+- `[FABLE]` — run with **Claude Fable 5** (`claude-fable-5`): complex algorithmic work, control-loop / state-machine / concurrency code, risk-control logic, backtest correctness, Qt-thread/asyncio bridging. These are the tasks where a subtle bug costs money or silently corrupts signals.
+- `[OPUS]` — Opus 4.8 / Opus 5 (`claude-opus-4-8` / `claude-opus-5`): everything else — adapters, schemas, UI widgets, prompts, tests, docs.
+- Reviews: every `[FABLE]` deliverable also gets an adversarial multi-agent review pass (as was done for M0) before its milestone gate.
+
+---
+
+## 1. Architecture additions
+
+Two new subsystems join the M0 pipeline; everything else follows the WORKSPACE_INSPECTION architecture unchanged.
+
+### 1.1 Model Registry (multi-LLM, per-role)
+
+Extends the existing [providers.py](news_agent/providers.py) router (DeepSeek / OpenAI / Anthropic / Gemini, provider inferred from model name — keep this).
+
+```
+news_agent/llm/
+  registry.py      # role -> ModelSpec {model, api_key_env, temperature, timeout, fallbacks[]}
+  providers.py     # moved/extended from news_agent/providers.py (add streaming optional, retry)
+  ledger.py        # per-call cost/token ledger -> SQLite llm_calls table
+```
+
+**Roles** (each independently configurable in `models.yaml` / env, hot-reloadable):
+
+| Role | Purpose | Suggested default |
+|---|---|---|
+| `rank` | headline relevance scoring (M0, high volume, cheap) | `deepseek-chat` |
+| `analyze` | per-story direction/tickers/thesis extraction (M1) | `deepseek-chat` or `claude-haiku-4-5` |
+| `thesis` | deep dive on top-N candidate opportunities | `claude-opus-4-8` / `gpt-*` |
+| `macro` | geopolitics / world-news event interpretation | any mid-tier |
+| `focus` | autonomy: focus-area allocation + aggressiveness proposals | strongest available |
+| `narrate` | human-readable summaries for the UI (never in scoring) | cheapest |
+
+Rules: every role fails open (keyword fallback for `rank`, skip for others); each call logged to the ledger with role, model, tokens, latency, cost estimate; fallback chain tried on 429/5xx/timeout before failing open. **The registry is config, not code** — adding a provider key in `.env` + a line in `models.yaml` is all a user does.
+
+### 1.2 Autonomy layer ("mission controller")
+
+```
+news_agent/autonomy/
+  controller.py    # the decision loop: reads state -> emits Directives
+  directives.py    # typed Directive records (frozen dataclasses)
+  aggressiveness.py# 3 presets (conservative/normal/aggressive) -> parameter bundle
+  tasks.py         # task templates the controller may schedule (scan, backtest, discover, graph-refresh)
+  guard.py         # hard bounds: what the controller may NEVER change
+```
+
+Design rules (this is control code — the safety-critical part):
+- The controller **emits data, not code**: a `Directive` is a validated record (`focus_sections`, `focus_tickers`, `aggressiveness_preset`, `schedule_task(name, when)`), applied by deterministic code.
+- **Aggressiveness is a bounded dial, not free parameters.** Each preset maps to a fixed bundle (score thresholds, max concurrent ideas, ATR SL/TP multipliers, watchlist expansion rate). The firewall's hard limits (max risk per idea, banned instruments, alerts-only) sit **outside** the dial and are not reachable by the LLM or the controller — enforced in `guard.py` and tested.
+- **Auto-backtest is the feedback loop**: the controller may only *raise* aggressiveness when the nightly backtest/forward-grade report clears defined gates (hit-rate, drawdown of the shadow track); any degradation auto-steps back to `conservative`. Every directive is written to the JSONL audit log with its justification.
+- Scheduling via **APScheduler** (in-process, session-aware cadences); tasks are the fixed templates in `tasks.py` — the controller picks *which and when*, never *what code runs*.
+
+### 1.3 Backtest engine
+
+- Port/extend `Trading_agent/backtest/replay.py` (forward-grading of emitted opportunities: did price hit SL or TP first, N-day horizon).
+- Add **vectorbt** for parameter sweeps (vectorized: sweep ATR multipliers, score thresholds across stored history) — vectorbt for research sweeps, the replay engine for honest event-ordered grading ([2026 framework comparison](https://hasanjaved.me/blog/best-python-backtesting-libraries-2026/), [vectorbt](https://vectorbt.dev/)).
+- Nightly auto-run; report persisted to SQLite + JSONL; consumed by the autonomy controller.
+
+---
+
+## 2. Contracts (contract-first — freeze before parallel work)
+
+One authoritative artifact: **`news_agent/contracts/schemas.py`** (frozen dataclasses + JSON Schema export via a `contracts export` CLI). Provider (engine) and consumers (Qt UI, Trading_agent, backtester, autonomy controller) all validate against it. Change protocol per `ecc-contract-first`: change the schema first, regenerate, then implement.
+
+| Contract | Producer → Consumer | Key fields |
+|---|---|---|
+| `NewsItem` v2 | ingestion → analysis/UI | M0 fields + `sentiment`, `direction`, `tickers[]` (validated), `asset_class` |
+| `Opportunity` | signal engine → UI/notifier/backtester | `id`, `asset` (`equity\|etf\|fx\|option`), `direction` (`long\|short`), `entry_ref`, `stop`, `target`, `atr`, `score`, `thesis`, `news_ids[]`, `firewall` verdict, `preset` |
+| `MacroEvent` | calendar/geo pass → monitor/UI | `when`, `country`, `event`, `importance`, `consensus`, `previous`, `actual`, `scheduled\|surprise` |
+| `Directive` | autonomy → engine/scheduler | as §1.2; every directive carries `reason` + `evidence_refs[]` |
+| `BacktestReport` | backtester → autonomy/UI | `period`, `n_ideas`, `hit_rate`, `avg_rr`, `max_dd`, per-preset breakdown |
+| `ApiState` | engine → Qt UI (poll snapshot) | single serializable dict mirroring `Trading_agent ui/engine.api_state()` |
+| `news_YYYY-MM-DD.json` | export → legacy Trading_agent | **unchanged** (existing contract, keep green) |
+
+Nullability, enums, and error shapes explicit in the schema module; UI fixtures generated from it; provider responses runtime-validated at serialization boundaries (tests assert both sides against the same artifact).
+
+---
+
+## 3. Week-by-week plan
+
+Every task lands **TDD-style** (failing test → implement → green; target ≥80% coverage on new modules per `ecc-tdd-workflow`), and each milestone closes with an `ecc-verification-loop` gate: full pytest run, one real end-to-end run with live keys, adversarial review of `[FABLE]` modules, contract validation on both sides.
+
+### Week 0 (weekend 08-30/31, before 09-01) — environment & data foundation  *(added 2026-08-29 after build review)*
+
+Prerequisites the M1 workstreams hard-depend on. The 2026-08-29 build review found these missing; without them Week 1 stalls on day one.
+
+- **W0.1 Dedicated virtualenv** `[OPUS]` — the new package currently borrows `news-agent/.venv` (M0 deps only: feedparser/httpx/rapidfuzz/pytest). Create `D:\Quant\News_agent\.venv` and pin M0 + new deps in `requirements.txt`: `apscheduler`, `vectorbt`, `pandas`, `numpy`, `pyyaml`, `PySide6`, `qasync`, `plyer` (Windows toast), `yfinance`, `alpaca-py`. Verify imports + `pytest tests` green in the new env. (Update README setup + `.venv` path in all run commands.)
+- **W0.2 Market-data adapter foundation** `[FABLE]` — port `Trading_agent/trading_agent/data/{daily,extended,finnhub}.py` into `news_agent/data/`: daily OHLCV + ATR inputs (yfinance/Alpaca), single-quote lookup (for the B2 ticker-validation gate), FX rates. **Hard dependency of C2 (ATR SL/TP), B2 (ticker validation), D2 (price feed), G (backtest)** — none land without it. Tests use recorded fixtures (no live network in CI).
+- **W0.3 Contract module (freeze first)** `[OPUS]` — create `news_agent/contracts/schemas.py` with the six frozen dataclasses from §2 + a `contracts export` CLI (JSON Schema). **Freeze `NewsItem v2` + `Opportunity` field lists here, before A/B/C branch** (contract-first — moved earlier from the W1 gate). Round-trip + JSON-Schema tests; UI/consumer fixtures generated from it.
+
+**Gate W0:** new venv green; `data/` returns bars+quotes for a known symbol from a fixture; `NewsItem v2` + `Opportunity` schemas frozen and importable. Only then does Week 1 branch into parallel A/B/C.
+
+### Week 1 (09-01 → 09-05) — M1: news → directional ideas, multi-LLM registry
+
+**Workstream A — Model registry** `[OPUS]`
+- A1. Extract `providers.py` → `llm/` package; add `registry.py` with per-role `ModelSpec`, `models.yaml` loader, env-var key plumbing, fallback chains. Tests: role resolution, fallback on 429/timeout, fail-open.
+- A2. `ledger.py` cost/token ledger + `llm_calls` SQLite table + `cli llm-stats`. Tests: cost math, aggregation.
+
+**Workstream B — Analysis schema extension** `[OPUS]`
+- B1. Extend rank prompt/schema: per story emit `sentiment`, `direction`, extracted `tickers[]`, `asset_class`, one-line thesis (relaxes "never invent tickers" — the goal-5 unlock).
+- B2. **Ticker validation gate**: every extracted symbol verified against a real quote (Finnhub/Alpaca lookup, cached) before entering the pipeline — hallucinated-ticker firewall. Tests: fixture symbols, cache, unknown-symbol rejection.
+
+**Workstream C — Signal + SL/TP engine** `[FABLE]`
+- C1. `signals/` package: port `contrarian.classify()`/`bias_gate` structure from Trading_agent; add the SHORT path (currently a stub there). Property-based tests on classification invariants.
+- C2. **ATR/structure-based SL/TP** replacing fixed-%: ATR(14) from daily bars, preset-scaled multipliers, clamped by firewall ranges; FX generalization (pip-denominated, 24/5 sessions). Golden-file tests against hand-computed cases.
+- C3. **Risk firewall port** (`risk/firewall.py`): non-bypassable, pure-deterministic; every `Opportunity` passes through or is vetoed with a recorded reason. Tests: veto matrix, clamp behavior, "no path around it" (grep-level test that nothing constructs an Opportunity without the firewall).
+- C4. Options mapping v1 `[FABLE]`: thesis-on-underlying → suggested contract *class* only (direction, expiry bucket, moneyness bucket) — no live chain data yet (needs paid OPRA feed; full chains deferred to Week 4 stretch). Emit as advisory field on `Opportunity`.
+
+**Gate W1:** implementations validate against the **W0-frozen** `NewsItem v2` + `Opportunity` contracts (schemas frozen in Week 0, not here); end-to-end run produces a daily long/short list with ATR SL/TP from real news; all tests green; adversarial review of C1–C3. (C2 and B2 consume the W0.2 `data/` adapter.)
+
+### Week 2 (09-08 → 09-12) — M2: always-on monitor, macro calendar, price feeds
+
+**Workstream D — Continuous monitor** `[FABLE]`
+- D1. asyncio-based scheduler service (APScheduler + asyncio): session-aware cadences (premarket/RTH/afterhours/overnight), **news refreshed inside the loop** (the key M2 gap), graceful shutdown, crash-restart persistence (`agent_state.json` → SQLite). Tests: fake clock, cadence transitions, wake-on-event.
+- D2. Price context feed: daily + intraday bars via Alpaca/yfinance; overnight coverage via **FX (24/5)** + index proxies; optional Alpaca websocket stream for news ([Alpaca streaming docs](https://docs.alpaca.markets/us/docs/websocket-streaming), [real-time news stream](https://docs.alpaca.markets/us/docs/streaming-real-time-news)) behind a feature flag. Tests: reconnect/backoff logic with a fake ws server `[FABLE]` for the reconnect state machine.
+- D3. Co-trigger logic: price move + related news within window ⇒ re-rank/alert. Tests: windowing, dedupe of repeated alerts.
+
+**Workstream E — Macro & geopolitics** `[OPUS]`
+- E1. Economic calendar adapter: Finnhub economic calendar first (existing key), FMP as alternate ([Finnhub calendar API](https://finnhub.io/docs/api/economic-calendar), [FMP economics calendar](https://site.financialmodelingprep.com/developer/docs/stable/economics-calendar)); normalize to `MacroEvent` (consensus/previous/actual, scheduled-vs-surprise flag). OpenBB stays optional/separate-process.
+- E2. FOMC/NFP/CPI awareness in the scheduler: blackout/high-alert windows around scheduled events; surprise detection when `actual` deviates from `consensus`.
+- E3. Geopolitics LLM pass (role `macro`) over World-section news → structured `MacroEvent(surprise)` records. Tests: schema validation, fail-open.
+
+**Workstream F — Storage & notification** `[OPUS]`
+- F1. SQLite taxonomy extension: `opportunities`, `macro_events`, `watchlist_history`, `directives`, `backtest_reports`, `llm_calls`. Migration script + tests.
+- F2. Desktop notification sink (Windows toast via `winrt`/`plyer`) + alert throttling. Keep emitting `news_YYYY-MM-DD.json`.
+
+**Gate W2:** headless agent runs ≥24h through a full session cycle (incl. overnight FX) without manual intervention; macro calendar events visible in DB; alerts fire; verification loop + review of D1/D2.
+
+### Week 3 (09-15 → 09-19) — M3: autonomy layer, auto-backtests, discovery
+
+**Workstream G — Backtest engine** `[FABLE]`
+- G1. Port + generalize `backtest/replay.py`: event-ordered forward-grading of stored `Opportunity` records (SL-or-TP-first with intrabar tie rules stated explicitly), long+short, FX. Golden tests with synthetic price paths.
+- G2. vectorbt parameter-sweep harness: sweep ATR multipliers / thresholds / presets over stored history; produce `BacktestReport`. Determinism test (same input ⇒ same report).
+- G3. Nightly auto-backtest task + report persistence.
+
+**Workstream H — Autonomy controller** `[FABLE]`
+- H1. `guard.py` hard-bounds module first (TDD: tests define what can never change) — firewall limits, alerts-only, max task frequency, allowed directive vocabulary.
+- H2. `controller.py` decision loop: inputs = last `BacktestReport`, hit-rates, macro calendar, watchlist heat, LLM `focus` proposal; output = validated `Directive`s. LLM proposes JSON; deterministic validator clamps/rejects; every directive audited with reason.
+- H3. Aggressiveness presets + auto-step-down rule (any gate failure ⇒ conservative). Tests: promotion requires N consecutive passing reports; demotion is immediate; presets never exceed guard bounds.
+- H4. Task self-deployment: controller schedules from `tasks.py` templates via APScheduler (e.g., "extra scan 13:55 before FOMC", "backtest after close", "graph refresh for hot sector"). Tests: schedule dedupe, max-frequency guard.
+
+**Workstream I — Discovery & watchlist** `[OPUS]`
+- I1. Persistent watchlist with per-asset lifecycle (WATCH → FLAGGED → MONITORING → dropped), qlib `filter.py`-style time-varying semantics, full add/remove history.
+- I2. News-driven asset discovery: validated extracted tickers (B2) + heat expansion promote candidates into WATCH; controller's `focus_tickers` directive consumes this.
+- I3. Source self-discovery v1: periodic web-search pass proposes candidate outlets (gnews search primitive + OpenBB registry pattern); new sources land in a *pending* state — auto-enabled only after a quality probation window (fetch success rate, dedupe overlap).
+
+**Gate W3:** run the full loop for 2 days: agent schedules its own tasks, produces a nightly backtest, and (with seeded history) demonstrably changes aggressiveness in both directions with audited reasons; adversarial review of G1/H1–H3 (this is the highest-risk week).
+
+### Week 4 (09-22 → 09-26) — M4: Qt desktop app, packaging, hardening
+
+**Workstream J — PySide6 shell**
+- J1. `[FABLE]` Engine↔UI bridge: monitor engine in background thread/loop, UI polls the frozen `ApiState` snapshot. Use **qasync** (or QtAsyncio) to host the asyncio engine loop alongside Qt's ([qasync](https://github.com/CabbageDevelopment/qasync), [QtAsyncio docs](https://doc.qt.io/qtforpython-6/PySide6/QtAsyncio/index.html)); all cross-thread traffic via signals carrying immutable snapshots. Headless-first: `ApiState` produced and tested with zero Qt imports.
+- J2. `[OPUS]` Views: Opportunity cards (direction/SL/TP/thesis/firewall verdict), watchlist table with lifecycle badges, macro timeline, monitor/status pane, news feed.
+- J3. `[OPUS]` Control panels: source manager (add/remove/probation), **model registry panel** (per-role model + key entry, connectivity test button, cost ledger view), **autonomy panel** (current preset, recent directives with reasons, manual override to conservative, kill-switch pausing all scheduled tasks).
+- J4. `[OPUS]` Backtest view: latest `BacktestReport`, per-preset stats, equity-curve sparkline.
+
+**Workstream K — Shadow paper track (optional but planned)** `[OPUS]`
+- K1. Alpaca **paper** bracket submission for accepted opportunities behind an explicit opt-in flag; feeds the forward-grade report. Never touches live endpoints (test asserts the base URL).
+
+**Workstream L — Hardening & release**
+- L1. `[FABLE]` Failure-mode pass: kill network mid-cycle, poison feeds, malformed LLM JSON, clock jumps, DB lock contention — agent must degrade and recover (silent-failure-hunter review).
+- L2. `[OPUS]` Security review (keys never logged, SSRF guard on all new fetch paths, prompt-injection: news text treated as data in all prompts).
+- L3. `[OPUS]` Packaging: `start.bat` / optional PyInstaller build, README + operator runbook (how to add a model, read the audit log, interpret directives).
+- L4. Full verification loop: entire test suite, 3-day continuous soak run, contract validation both sides, coverage report.
+
+**Gate W4 / Definition of Done:**
+1. One command starts the Qt app; engine runs continuously; goals 1–7 of WORKSPACE_INSPECTION demonstrable.
+2. Multi-LLM: switching any role's model/key via UI or `models.yaml` takes effect without code changes; cost ledger populated.
+3. Autonomy: agent self-schedules tasks, shifts focus, adjusts aggressiveness only via backtest-gated, audited directives; guard bounds proven by tests.
+4. All tests green, ≥80% coverage on new code, zero paths to live trading (asserted by test).
+
+---
+
+## 4. Buffer & explicit deferrals
+
+- **Buffer:** 09-27/28 + any slack absorbs slippage; if Week 3 slips, J4/K1 are the first cuts.
+- **Deferred beyond the month:** live options chains + greeks (needs paid OPRA data — revisit with [Alpaca options data](https://docs.alpaca.markets/us/docs/real-time-option-data) subscription), true tick-level streaming strategies, non-English sources, mobile/remote notifications, OpenBB MCP integration.
+
+## 5. Key risks (delta to WORKSPACE_INSPECTION §5)
+
+| Risk | Mitigation in this plan |
+|---|---|
+| Autonomy layer self-amplifies a bad strategy | Directives are bounded data; promotion gated on backtests; instant demotion; guard.py bounds untouchable; kill-switch in UI; everything audited |
+| LLM cost blow-up with autonomy scheduling extra tasks | Task max-frequency guard + per-day LLM budget in ledger (controller halts non-essential LLM roles when budget hit) |
+| Backtest overfitting → false confidence | Replay engine is event-ordered and pessimistic (tie ⇒ SL first); sweeps report out-of-sample split; forward paper track is the final arbiter |
+| Qt/asyncio deadlocks | Headless-first ApiState, immutable snapshots over signals, qasync single-loop design, soak test in L4 |
+| Prompt injection via news content | News text quoted as data in prompts; strict-JSON outputs validated; no tool-use given to analysis roles |
+
+## 6. Working agreements
+
+- Skills in force: `ecc-tdd-workflow` (tests first), `ecc-contract-first` (schema before parallel work), `ecc-verification-loop` (every gate), `ecc-python-patterns`/`ecc-python-testing`.
+- Each `[FABLE]` module gets: design note in docstring, property/golden tests, adversarial multi-agent review before its gate.
+- Daily: run `pytest` + one real pipeline run; append notable decisions to this file's changelog.
+
+### Changelog
+- 2026-08-29: initial plan drafted (M0 complete baseline).
+- 2026-08-29: **Build review vs on-disk M0.** Verified baseline: 16 modules under `news_agent/`, 52 tests green, flat layout (no `llm/`, `data/`, `signals/`, `contracts/`, `autonomy/`, `backtest/` yet). Findings → plan changes:
+  1. New package had **no dedicated venv** (borrows `news-agent/.venv`, M0 deps only) and **none** of the Week 1–4 deps are installed (`apscheduler`, `vectorbt`, `pandas`, `numpy`, `PySide6`, `qasync`, `pyyaml`, `plyer`, `yfinance`, `alpaca-py`). → **W0.1**.
+  2. **No market-data adapter** exists, but ATR SL/TP (C2), ticker validation (B2), price feed (D2) and backtest (G) all depend on one. → **W0.2** (port Trading_agent `data/`).
+  3. **Contract-first:** contracts were slated to freeze at the W1 gate, after A/B/C already write to them. → moved to **W0.3** (freeze before parallel work); W1 gate now only *validates* against them.
+  Net: added **Week 0** (environment + data foundation + contract freeze) as the Week-1 prerequisite; M0 code itself unchanged and still green.

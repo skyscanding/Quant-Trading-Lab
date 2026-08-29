@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Virtualenv
+.venv/
+venv/
+
+# Secrets & local overrides
+.env
+/models.yaml          # packaged default is news_agent/llm/models.yaml; keep user override out of VCS
+
+# Runtime data / outputs
+output/
+*.db
+*.sqlite
+.gnews_cache.json
+
+# Legacy prototype (separate project with its own git history)
+news-agent/
+
+# OS
+Thumbs.db
+.DS_Store
