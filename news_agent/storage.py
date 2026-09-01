@@ -62,6 +62,74 @@ CREATE TABLE IF NOT EXISTS news_items (
 );
 CREATE INDEX IF NOT EXISTS idx_news_published ON news_items(published);
 CREATE INDEX IF NOT EXISTS idx_news_last_run ON news_items(last_run);
+
+-- W2-F1 taxonomy extension. CREATE IF NOT EXISTS doubles as the migration:
+-- opening an M0-era DB adds the new tables without touching existing rows.
+CREATE TABLE IF NOT EXISTS opportunities (
+    id          TEXT PRIMARY KEY,
+    created_at  TEXT NOT NULL,
+    asset       TEXT NOT NULL,
+    symbol      TEXT NOT NULL,
+    direction   TEXT NOT NULL,
+    entry_ref   REAL NOT NULL,
+    stop        REAL NOT NULL,
+    target      REAL NOT NULL,
+    atr         REAL,
+    score       REAL NOT NULL,
+    thesis      TEXT,
+    news_ids    TEXT,
+    firewall    TEXT NOT NULL,
+    preset      TEXT NOT NULL,
+    option_hint TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_opps_symbol ON opportunities(symbol);
+CREATE INDEX IF NOT EXISTS idx_opps_created ON opportunities(created_at);
+CREATE TABLE IF NOT EXISTS macro_events (
+    key        TEXT PRIMARY KEY,     -- when|country|event
+    event_time TEXT NOT NULL,
+    country    TEXT,
+    event      TEXT NOT NULL,
+    importance TEXT,
+    consensus  REAL,
+    previous   REAL,
+    actual     REAL,
+    kind       TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_macro_time ON macro_events(event_time);
+CREATE TABLE IF NOT EXISTS watchlist_history (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL,
+    state  TEXT NOT NULL,            -- WATCH | FLAGGED | MONITORING | DROPPED
+    reason TEXT,
+    at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_watch_symbol ON watchlist_history(symbol);
+CREATE TABLE IF NOT EXISTS directives (
+    id                    TEXT PRIMARY KEY,
+    created_at            TEXT NOT NULL,
+    reason                TEXT,
+    evidence_refs         TEXT,
+    focus_sections        TEXT,
+    focus_tickers         TEXT,
+    aggressiveness_preset TEXT,
+    schedule_task         TEXT
+);
+CREATE TABLE IF NOT EXISTS backtest_reports (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    period     TEXT,
+    n_ideas    INTEGER,
+    hit_rate   REAL,
+    avg_rr     REAL,
+    max_dd     REAL,
+    per_preset TEXT
+);
+CREATE TABLE IF NOT EXISTS agent_state (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,        -- JSON
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -74,6 +142,13 @@ class RecordStore:
         self.conn = sqlite3.connect(str(self.db_path))
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(_SCHEMA)
+        # additive migrations (idempotent: existing columns raise + are ignored)
+        for column in ("n_open", "n_no_data"):
+            try:
+                self.conn.execute(f"ALTER TABLE backtest_reports "
+                                  f"ADD COLUMN {column} INTEGER DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
         self.conn.commit()
 
     def close(self) -> None:
@@ -150,6 +225,231 @@ class RecordStore:
             rows)
         self.conn.commit()
         return len(rows)
+
+    # --- opportunities (W2-F1) ----------------------------------------------
+    def save_opportunities(self, opps: list) -> int:
+        """Upsert contract Opportunity records by id."""
+        now = utcnow().isoformat()
+        rows = []
+        for o in opps:
+            d = o.to_dict()
+            rows.append((d["id"], now, d["asset"], d["symbol"], d["direction"],
+                         d["entry_ref"], d["stop"], d["target"], d["atr"],
+                         d["score"], d["thesis"], json.dumps(d["news_ids"]),
+                         d["firewall"], d["preset"],
+                         json.dumps(d["option_hint"])))
+        self.conn.executemany(
+            "INSERT INTO opportunities (id, created_at, asset, symbol, "
+            "direction, entry_ref, stop, target, atr, score, thesis, news_ids, "
+            "firewall, preset, option_hint) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET entry_ref=excluded.entry_ref, "
+            "stop=excluded.stop, target=excluded.target, atr=excluded.atr, "
+            "score=excluded.score, thesis=excluded.thesis, "
+            "news_ids=excluded.news_ids, firewall=excluded.firewall, "
+            "preset=excluded.preset, option_hint=excluded.option_hint",
+            rows)
+        self.conn.commit()
+        return len(rows)
+
+    def recent_opportunities(self, limit: int = 50) -> list:
+        from .contracts.schemas import Opportunity
+        cur = self.conn.execute(
+            "SELECT * FROM opportunities ORDER BY created_at DESC, score DESC "
+            "LIMIT ?", (limit,))
+        out = []
+        for r in cur.fetchall():
+            d = dict(r)
+            d.pop("created_at", None)
+            d["news_ids"] = json.loads(d["news_ids"] or "[]")
+            d["option_hint"] = json.loads(d["option_hint"] or "null")
+            out.append(Opportunity.from_dict(d))
+        return out
+
+    def opportunities_since_days(self, days: int) -> list:
+        """(Opportunity, created_at) pairs stored in the last ``days`` —
+        the backtest replay's input."""
+        from .contracts.schemas import Opportunity
+        cur = self.conn.execute(
+            "SELECT * FROM opportunities WHERE created_at >= "
+            "datetime('now', ?) ORDER BY created_at", (f"-{int(days)} days",))
+        out = []
+        for r in cur.fetchall():
+            d = dict(r)
+            created = d.pop("created_at")
+            d["news_ids"] = json.loads(d["news_ids"] or "[]")
+            d["option_hint"] = json.loads(d["option_hint"] or "null")
+            out.append((Opportunity.from_dict(d), created))
+        return out
+
+    # --- macro events (W2-F1/E1) --------------------------------------------
+    def upsert_macro_events(self, events: list) -> int:
+        """Upsert MacroEvent records keyed by (when, country, event) so a
+        later fetch that fills in ``actual`` updates rather than duplicates."""
+        now = utcnow().isoformat()
+        rows = []
+        for e in events:
+            d = e.to_dict()
+            key = f"{d['when']}|{d['country']}|{d['event']}"
+            rows.append((key, d["when"], d["country"], d["event"],
+                         d["importance"], d["consensus"], d["previous"],
+                         d["actual"], d["kind"], now))
+        self.conn.executemany(
+            "INSERT INTO macro_events (key, event_time, country, event, "
+            "importance, consensus, previous, actual, kind, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET importance=excluded.importance, "
+            "consensus=excluded.consensus, previous=excluded.previous, "
+            "actual=excluded.actual, kind=excluded.kind, "
+            "updated_at=excluded.updated_at",
+            rows)
+        self.conn.commit()
+        return len(rows)
+
+    def macro_events_between(self, start: str, end: str) -> list:
+        """MacroEvents with event_time in [start, end) (ISO prefixes ok)."""
+        from .contracts.schemas import MacroEvent
+        cur = self.conn.execute(
+            "SELECT event_time, country, event, importance, consensus, "
+            "previous, actual, kind FROM macro_events "
+            "WHERE event_time >= ? AND event_time < ? ORDER BY event_time",
+            (start, end))
+        return [MacroEvent.from_dict({"when": r["event_time"], **{
+            k: r[k] for k in ("country", "event", "importance", "consensus",
+                              "previous", "actual", "kind")}})
+            for r in cur.fetchall()]
+
+    def get_macro_event(self, when: str, country: str, event: str):
+        """One stored MacroEvent by its identity key, or None."""
+        from .contracts.schemas import MacroEvent
+        row = self.conn.execute(
+            "SELECT event_time, country, event, importance, consensus, "
+            "previous, actual, kind FROM macro_events WHERE key=?",
+            (f"{when}|{country}|{event}",)).fetchone()
+        if row is None:
+            return None
+        return MacroEvent.from_dict({"when": row["event_time"], **{
+            k: row[k] for k in ("country", "event", "importance", "consensus",
+                                "previous", "actual", "kind")}})
+
+    def geo_event_seen(self, country: str, event: str, since: str) -> bool:
+        """Whether a surprise with this country+event text was already stored
+        since ``since`` — dedupe for geo events, whose ``when`` is detection
+        time and therefore never a stable identity."""
+        row = self.conn.execute(
+            "SELECT 1 FROM macro_events WHERE kind='surprise' AND country=? "
+            "AND event=? AND event_time>=? LIMIT 1",
+            (country, event, since)).fetchone()
+        return row is not None
+
+    # --- watchlist lifecycle (W2-F1, consumed by W3-I) ----------------------
+    def watchlist_set(self, symbol: str, state: str, reason: str = "",
+                      at: str | None = None) -> None:
+        self.conn.execute(
+            "INSERT INTO watchlist_history (symbol, state, reason, at) "
+            "VALUES (?,?,?,?)",
+            (symbol.strip().upper(), state, reason,
+             at or utcnow().isoformat()))
+        self.conn.commit()
+
+    def watchlist_current(self) -> dict[str, str]:
+        """Latest non-DROPPED state per symbol."""
+        cur = self.conn.execute(
+            "SELECT symbol, state FROM watchlist_history w "
+            "WHERE id = (SELECT MAX(id) FROM watchlist_history "
+            "            WHERE symbol = w.symbol)")
+        return {r["symbol"]: r["state"] for r in cur.fetchall()
+                if r["state"] != "DROPPED"}
+
+    def watchlist_states(self) -> dict[str, dict]:
+        """Latest state + timestamp per symbol, excluding DROPPED."""
+        cur = self.conn.execute(
+            "SELECT symbol, state, at FROM watchlist_history w "
+            "WHERE id = (SELECT MAX(id) FROM watchlist_history "
+            "            WHERE symbol = w.symbol)")
+        return {r["symbol"]: {"state": r["state"], "at": r["at"]}
+                for r in cur.fetchall() if r["state"] != "DROPPED"}
+
+    def watchlist_history(self, symbol: str) -> list[dict]:
+        cur = self.conn.execute(
+            "SELECT symbol, state, reason, at FROM watchlist_history "
+            "WHERE symbol=? ORDER BY id", (symbol.strip().upper(),))
+        return [dict(r) for r in cur.fetchall()]
+
+    # --- directives + backtest reports (W2-F1, consumed by W3) --------------
+    def save_directives(self, directives: list) -> int:
+        now = utcnow().isoformat()
+        rows = []
+        for d in directives:
+            dd = d.to_dict()
+            rows.append((dd["id"], now, dd["reason"],
+                         json.dumps(dd["evidence_refs"]),
+                         json.dumps(dd["focus_sections"]),
+                         json.dumps(dd["focus_tickers"]),
+                         dd["aggressiveness_preset"],
+                         json.dumps(dd["schedule_task"])))
+        self.conn.executemany(
+            "INSERT OR REPLACE INTO directives (id, created_at, reason, "
+            "evidence_refs, focus_sections, focus_tickers, "
+            "aggressiveness_preset, schedule_task) VALUES (?,?,?,?,?,?,?,?)",
+            rows)
+        self.conn.commit()
+        return len(rows)
+
+    def recent_directives(self, limit: int = 50) -> list:
+        from .contracts.schemas import Directive
+        cur = self.conn.execute(
+            "SELECT * FROM directives ORDER BY created_at DESC LIMIT ?",
+            (limit,))
+        out = []
+        for r in cur.fetchall():
+            d = dict(r)
+            d.pop("created_at", None)
+            for k in ("evidence_refs", "focus_sections", "focus_tickers",
+                      "schedule_task"):
+                # explicit None check: a stored-but-falsy value ({} or [])
+                # must round-trip, not collapse to the default
+                val = json.loads(d[k]) if d[k] not in (None, "") else None
+                if val is None:
+                    val = None if k == "schedule_task" else []
+                d[k] = val
+            out.append(Directive.from_dict(d))
+        return out
+
+    def save_backtest_report(self, report) -> None:
+        d = report.to_dict()
+        self.conn.execute(
+            "INSERT INTO backtest_reports (created_at, period, n_ideas, "
+            "hit_rate, avg_rr, max_dd, per_preset, n_open, n_no_data) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (utcnow().isoformat(), d["period"], d["n_ideas"], d["hit_rate"],
+             d["avg_rr"], d["max_dd"], json.dumps(d["per_preset"]),
+             d.get("n_open", 0), d.get("n_no_data", 0)))
+        self.conn.commit()
+
+    def recent_backtest_reports(self, limit: int = 20) -> list:
+        from .contracts.schemas import BacktestReport
+        cur = self.conn.execute(
+            "SELECT period, n_ideas, hit_rate, avg_rr, max_dd, per_preset, "
+            "n_open, n_no_data "
+            "FROM backtest_reports ORDER BY id DESC LIMIT ?", (limit,))
+        return [BacktestReport.from_dict(
+            {**dict(r), "per_preset": json.loads(r["per_preset"] or "{}"),
+             "n_open": r["n_open"] or 0, "n_no_data": r["n_no_data"] or 0})
+            for r in cur.fetchall()]
+
+    # --- agent state (W2-D1 crash-restart persistence) ----------------------
+    def state_set(self, key: str, value) -> None:
+        self.conn.execute(
+            "INSERT INTO agent_state (key, value, updated_at) VALUES (?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+            "updated_at=excluded.updated_at",
+            (key, json.dumps(value), utcnow().isoformat()))
+        self.conn.commit()
+
+    def state_get(self, key: str, default=None):
+        row = self.conn.execute(
+            "SELECT value FROM agent_state WHERE key=?", (key,)).fetchone()
+        return default if row is None else json.loads(row["value"])
 
     def recent_headlines(self, limit: int = 50) -> list[dict]:
         cur = self.conn.execute(

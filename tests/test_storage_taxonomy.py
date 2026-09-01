@@ -1,0 +1,163 @@
+"""W2-F1: SQLite taxonomy extension — migration, round-trips, upserts."""
+from __future__ import annotations
+
+import pytest
+
+from news_agent.contracts.schemas import (BacktestReport, Directive,
+                                          MacroEvent, Opportunity)
+from news_agent.storage import RecordStore
+
+
+@pytest.fixture
+def store(tmp_path):
+    with RecordStore(tmp_path / "t.db") as s:
+        yield s
+
+
+def make_opp(**overrides) -> Opportunity:
+    base = dict(id="nvda-long-abc123", asset="equity", symbol="NVDA",
+                direction="long", entry_ref=100.0, stop=97.0, target=105.0,
+                atr=2.0, score=0.6, thesis="AI demand",
+                news_ids=("https://x/1",), firewall="pass", preset="normal",
+                option_hint={"class": "call", "expiry_bucket": "2-6w",
+                             "moneyness": "ATM"})
+    base.update(overrides)
+    return Opportunity(**base)
+
+
+def make_event(**overrides) -> MacroEvent:
+    base = dict(when="2026-09-02T12:30:00+00:00", country="US",
+                event="Nonfarm payrolls", importance="high",
+                consensus=180.0, previous=175.0, actual=None, kind="scheduled")
+    base.update(overrides)
+    return MacroEvent(**base)
+
+
+# --- migration ---------------------------------------------------------------
+
+def test_migration_is_idempotent_on_existing_db(tmp_path):
+    """Opening an old DB twice (or after upgrade) must not error or wipe data."""
+    path = tmp_path / "t.db"
+    with RecordStore(path) as s1:
+        s1.save_opportunities([make_opp()])
+    with RecordStore(path) as s2:              # re-open: schema re-applied
+        assert len(s2.recent_opportunities()) == 1
+
+
+# --- opportunities -----------------------------------------------------------
+
+def test_opportunity_round_trip(store):
+    opp = make_opp()
+    assert store.save_opportunities([opp]) == 1
+    [restored] = store.recent_opportunities()
+    assert restored == opp                     # exact contract round-trip
+
+
+def test_opportunity_upsert_by_id(store):
+    store.save_opportunities([make_opp(score=0.5)])
+    store.save_opportunities([make_opp(score=0.9)])   # same id
+    rows = store.recent_opportunities()
+    assert len(rows) == 1
+    assert rows[0].score == pytest.approx(0.9)
+
+
+def test_opportunities_ordered_by_recency_then_score(store):
+    store.save_opportunities([make_opp(id="a", score=0.5),
+                              make_opp(id="b", score=0.9)])
+    rows = store.recent_opportunities(limit=1)
+    assert rows[0].id == "b"
+
+
+# --- macro events ------------------------------------------------------------
+
+def test_macro_event_round_trip(store):
+    ev = make_event()
+    assert store.upsert_macro_events([ev]) == 1
+    [restored] = store.macro_events_between("2026-09-01", "2026-09-03")
+    assert restored == ev
+
+
+def test_macro_event_upsert_updates_actual(store):
+    store.upsert_macro_events([make_event()])
+    store.upsert_macro_events([make_event(actual=210.0, kind="scheduled")])
+    [ev] = store.macro_events_between("2026-09-01", "2026-09-03")
+    assert ev.actual == pytest.approx(210.0)
+    n = store.conn.execute("SELECT COUNT(*) FROM macro_events").fetchone()[0]
+    assert n == 1                              # keyed, not duplicated
+
+
+def test_macro_events_window_filter(store):
+    store.upsert_macro_events([
+        make_event(when="2026-09-02T12:30:00+00:00"),
+        make_event(when="2026-09-20T12:30:00+00:00", event="CPI"),
+    ])
+    events = store.macro_events_between("2026-09-01", "2026-09-05")
+    assert [e.event for e in events] == ["Nonfarm payrolls"]
+
+
+# --- watchlist history -------------------------------------------------------
+
+def test_watchlist_lifecycle_history_and_current(store):
+    store.watchlist_set("NVDA", "WATCH", reason="news heat")
+    store.watchlist_set("NVDA", "MONITORING", reason="opportunity accepted")
+    store.watchlist_set("AMD", "WATCH", reason="discovery")
+    store.watchlist_set("AMD", "DROPPED", reason="stale")
+    current = store.watchlist_current()
+    assert current["NVDA"] == "MONITORING"
+    assert "AMD" not in current                # DROPPED excluded from current
+    hist = store.watchlist_history("NVDA")
+    assert [h["state"] for h in hist] == ["WATCH", "MONITORING"]
+
+
+# --- directives + backtest reports ------------------------------------------
+
+def test_directive_round_trip(store):
+    d = Directive(id="d1", reason="FOMC week", evidence_refs=("bt:1",),
+                  focus_sections=("Macro",), focus_tickers=("SPY",),
+                  aggressiveness_preset="conservative",
+                  schedule_task={"name": "extra_scan", "when": "13:55"})
+    store.save_directives([d])
+    [restored] = store.recent_directives()
+    assert restored == d
+
+
+def test_directive_empty_schedule_task_round_trips(store):
+    """A stored-but-empty {} must not collapse to None (falsy-JSON bug)."""
+    d = Directive(id="d2", reason="r", evidence_refs=(), schedule_task={})
+    store.save_directives([d])
+    [restored] = [x for x in store.recent_directives() if x.id == "d2"]
+    assert restored.schedule_task == {}
+
+
+def test_get_macro_event_and_geo_seen(store):
+    store.upsert_macro_events([make_event()])
+    ev = store.get_macro_event("2026-09-02T12:30:00+00:00", "US",
+                               "Nonfarm payrolls")
+    assert ev is not None and ev.consensus == pytest.approx(180.0)
+    assert store.get_macro_event("2026-09-02T12:30:00+00:00", "US",
+                                 "Nope") is None
+
+    store.upsert_macro_events([make_event(kind="surprise", actual=210.0)])
+    assert store.geo_event_seen("US", "Nonfarm payrolls", "2026-09-01") is True
+    assert store.geo_event_seen("US", "Nonfarm payrolls", "2026-09-03") is False
+    assert store.geo_event_seen("DE", "Nonfarm payrolls", "2026-09-01") is False
+
+
+def test_backtest_report_round_trip(store):
+    r = BacktestReport(period="2026-08", n_ideas=42, hit_rate=0.55,
+                       avg_rr=1.8, max_dd=-0.06,
+                       per_preset={"normal": {"hit_rate": 0.6}})
+    store.save_backtest_report(r)
+    [restored] = store.recent_backtest_reports()
+    assert restored == r
+
+
+# --- agent state (monitor crash-restart) ------------------------------------
+
+def test_agent_state_set_get_roundtrip(store):
+    assert store.state_get("cursor") is None
+    assert store.state_get("cursor", default={}) == {}
+    store.state_set("cursor", {"last_tick": "2026-09-01T00:00:00", "n": 3})
+    assert store.state_get("cursor") == {"last_tick": "2026-09-01T00:00:00", "n": 3}
+    store.state_set("cursor", {"n": 4})        # overwrite
+    assert store.state_get("cursor") == {"n": 4}

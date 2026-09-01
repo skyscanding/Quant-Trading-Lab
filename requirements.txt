@@ -28,8 +28,11 @@ pyyaml>=6.0.3
 pytest>=9.1.1
 pytest-cov>=7.1.0
 
-# --- RESEARCH / UI tier (M3/M4 — install when those weeks start) -------------
-# vectorbt>=0.28          # W3 backtest parameter sweeps (pulls numba)
-# PySide6>=6.7            # W4 desktop UI (LGPL)
-# qasync>=0.27            # W4 asyncio<->Qt event-loop bridge
-# plyer>=2.1              # W2/W4 Windows toast notifications
+# --- UI tier (W4 — installed 2026-08-29) -------------------------------------
+PySide6>=6.7              # desktop UI (LGPL)
+qasync>=0.27              # asyncio<->Qt event-loop bridge
+plyer>=2.1                # Windows toast notifications
+
+# --- Optional research tier --------------------------------------------------
+# vectorbt>=0.28          # heavy numba dep; backtest/sweep.py covers the
+#                         # nightly decision-grade sweep without it
