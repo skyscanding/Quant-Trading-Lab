@@ -52,8 +52,8 @@ news_agent/llm/
 
 | Role | Purpose | Suggested default |
 |---|---|---|
-| `rank` | headline relevance scoring (M0, high volume, cheap) | `deepseek-chat` |
-| `analyze` | per-story direction/tickers/thesis extraction (M1) | `deepseek-chat` or `claude-haiku-4-5` |
+| `rank` | headline relevance scoring (M0, high volume, cheap) | `deepseek-v4-flash` |
+| `analyze` | per-story direction/tickers/thesis extraction (M1) | `deepseek-v4-flash` or `claude-haiku-4-5` |
 | `thesis` | deep dive on top-N candidate opportunities | `claude-opus-4-8` / `gpt-*` |
 | `macro` | geopolitics / world-news event interpretation | any mid-tier |
 | `focus` | autonomy: focus-area allocation + aggressiveness proposals | strongest available |

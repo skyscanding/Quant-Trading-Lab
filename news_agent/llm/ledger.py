@@ -37,8 +37,8 @@ CREATE INDEX IF NOT EXISTS idx_llm_role ON llm_calls(role);
 # USD per 1K tokens (input, output). Longest matching prefix wins, so more
 # specific model names must be listed; unknown models cost 0 (logged as such).
 PRICES: dict[str, tuple[float, float]] = {
-    "deepseek-reasoner": (0.00055, 0.00219),
-    "deepseek": (0.00027, 0.00110),
+    "deepseek-v4-pro": (0.00055, 0.00219),
+    "deepseek": (0.00027, 0.00110),   # deepseek-v4-flash + generic
     "gpt-4o-mini": (0.00015, 0.00060),
     "gpt-4o": (0.00250, 0.01000),
     "gpt-": (0.00250, 0.01000),

@@ -48,14 +48,14 @@ class ModelSpec:
 
 # Built-in defaults (plan §1.1). Overridable per role via models.yaml.
 _DEFAULTS: dict[str, ModelSpec] = {
-    "rank":    ModelSpec("rank", "deepseek-chat", temperature=0.2),
-    "analyze": ModelSpec("analyze", "deepseek-chat", temperature=0.2),
-    "thesis":  ModelSpec("thesis", "deepseek-reasoner", temperature=0.3,
-                         fallbacks=("deepseek-chat",)),
-    "macro":   ModelSpec("macro", "deepseek-chat", temperature=0.3),
-    "focus":   ModelSpec("focus", "deepseek-reasoner", temperature=0.2,
-                         fallbacks=("deepseek-chat",)),
-    "narrate": ModelSpec("narrate", "deepseek-chat", temperature=0.4),
+    "rank":    ModelSpec("rank", "deepseek-v4-flash", temperature=0.2),
+    "analyze": ModelSpec("analyze", "deepseek-v4-flash", temperature=0.2),
+    "thesis":  ModelSpec("thesis", "deepseek-v4-pro", temperature=0.3,
+                         fallbacks=("deepseek-v4-flash",)),
+    "macro":   ModelSpec("macro", "deepseek-v4-flash", temperature=0.3),
+    "focus":   ModelSpec("focus", "deepseek-v4-pro", temperature=0.2,
+                         fallbacks=("deepseek-v4-flash",)),
+    "narrate": ModelSpec("narrate", "deepseek-v4-flash", temperature=0.4),
 }
 
 

@@ -10,26 +10,26 @@
 # api_key_env (only to force a non-default env var).
 
 rank:                       # M0 headline relevance — high volume, cheap
-  model: deepseek-chat
+  model: deepseek-v4-flash
   temperature: 0.2
 
 analyze:                    # M1 per-story direction/tickers/thesis
-  model: deepseek-chat
+  model: deepseek-v4-flash
   temperature: 0.2
 
 thesis:                     # deep dive on top-N candidate opportunities
-  model: deepseek-reasoner
+  model: deepseek-v4-pro
   temperature: 0.3
-  fallbacks: [deepseek-chat]
+  fallbacks: [deepseek-v4-flash]
 
 macro:                      # geopolitics / world-news interpretation
-  model: deepseek-chat
+  model: deepseek-v4-flash
   temperature: 0.3
 
 focus:                      # autonomy focus-area + aggressiveness proposals
-  model: deepseek-reasoner
-  fallbacks: [deepseek-chat]
+  model: deepseek-v4-pro
+  fallbacks: [deepseek-v4-flash]
 
 narrate:                    # human-readable UI summaries (never in scoring)
-  model: deepseek-chat
+  model: deepseek-v4-flash
   temperature: 0.4

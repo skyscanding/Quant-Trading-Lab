@@ -95,7 +95,7 @@ class Config:
     rank_model: str = field(
         default_factory=lambda: (os.environ.get("RANK_MODEL")
                                  or os.environ.get("GEMINI_MODEL")
-                                 or "deepseek-chat"))
+                                 or "deepseek-v4-flash"))
     graph_model: str = field(default_factory=lambda: os.environ.get("GRAPH_MODEL", ""))
 
     # --- LLM ranking knobs ---------------------------------------------------

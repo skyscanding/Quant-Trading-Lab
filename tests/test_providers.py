@@ -11,7 +11,7 @@ from news_agent.llm import providers
 
 
 @pytest.mark.parametrize("model,expected", [
-    ("deepseek-chat", "deepseek"),
+    ("deepseek-v4-flash", "deepseek"),
     ("deepseek-v4-pro", "deepseek"),
     ("gpt-4o-mini", "openai"),
     ("o3-mini", "openai"),
@@ -27,7 +27,7 @@ def test_provider_name_routing(model, expected):
 def test_api_key_for_selects_right_key():
     cfg = Config(gemini_api_key="g", deepseek_api_key="d",
                  openai_api_key="o", anthropic_api_key="a")
-    assert providers.api_key_for("deepseek-chat", cfg) == "d"
+    assert providers.api_key_for("deepseek-v4-flash", cfg) == "d"
     assert providers.api_key_for("gpt-4o", cfg) == "o"
     assert providers.api_key_for("claude-x", cfg) == "a"
     assert providers.api_key_for("gemini-x", cfg) == "g"
@@ -58,7 +58,7 @@ def test_openai_compatible_route_parses_content(monkeypatch):
         return _FakeResp({"choices": [{"message": {"content": '{"scores": []}'}}]})
 
     monkeypatch.setattr(httpx, "post", fake_post)
-    out = providers.complete_json("deepseek-chat", "sys", "user", "KEY")
+    out = providers.complete_json("deepseek-v4-flash", "sys", "user", "KEY")
     assert out == '{"scores": []}'
     assert captured["url"] == providers._DEEPSEEK_URL
     assert captured["headers"]["Authorization"] == "Bearer KEY"

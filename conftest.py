@@ -44,7 +44,7 @@ def tmp_config(tmp_path, monkeypatch):
     cfg.db_path = tmp_path / "news_agent.db"
     cfg.user_sources_path = tmp_path / "sources.json"
     cfg.resolve_gnews = False
-    cfg.rank_model = "deepseek-chat"  # no key -> keyword fallback
+    cfg.rank_model = "deepseek-v4-flash"  # no key -> keyword fallback
     return cfg
 
 
