@@ -36,6 +36,8 @@ class RunResult:
     raw_count: int
     kept_count: int
     report: dict = field(default_factory=dict)
+    signals: object | None = None       # signals.engine.EngineResult (M1)
+    signals_path: Path | None = None
 
 
 def _filter_age(headlines: list[Headline], cfg: Config) -> list[Headline]:
@@ -51,7 +53,8 @@ def _filter_age(headlines: list[Headline], cfg: Config) -> list[Headline]:
 def run_pipeline(cfg: Config | None = None, *, vendors: list[str] | None = None,
                  sections: list[str] | None = None,
                  sources: list[FeedSource] | None = None,
-                 export: bool = True) -> RunResult:
+                 export: bool = True, signals: bool = False,
+                 preset: str = "normal") -> RunResult:
     cfg = cfg or Config.load()
     audit = AuditLog(cfg.output_dir / "audit")
 
@@ -107,10 +110,25 @@ def run_pipeline(cfg: Config | None = None, *, vendors: list[str] | None = None,
             export_path = export_json(headlines, cfg.output_dir)
             audit.event("exported", path=str(export_path), count=len(headlines))
 
+        signals_result = None
+        signals_path = None
+        if signals:
+            from .signals import run as signals_run  # lazy: M1 chain optional
+            sig_report: dict = {}
+            signals_result, signals_path = signals_run.analyze_and_signal(
+                headlines, cfg, preset=preset, out_dir=cfg.output_dir,
+                report=sig_report)
+            audit.event("signals",
+                        accepted=signals_result.report.get("accepted"),
+                        vetoed=signals_result.report.get("vetoed"),
+                        preset=preset,
+                        path=str(signals_path) if signals_path else None)
+
         log.info("run %d complete: %d raw -> %d kept", run_id, raw_count,
                  len(headlines))
         return RunResult(run_id=run_id, headlines=headlines,
                          export_path=export_path, raw_count=raw_count,
-                         kept_count=len(headlines), report=report)
+                         kept_count=len(headlines), report=report,
+                         signals=signals_result, signals_path=signals_path)
     finally:
         store.close()

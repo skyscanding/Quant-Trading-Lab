@@ -14,6 +14,19 @@ log = logging.getLogger("news_agent.data.fx")
 
 _PAIR_RE = re.compile(r"^[A-Z]{6}$")
 
+_CCY = {"USD", "EUR", "JPY", "GBP", "CHF", "AUD", "NZD", "CAD",
+        "CNY", "CNH", "SEK", "NOK", "DKK", "MXN", "SGD", "HKD"}
+
+
+def is_fx_pair(symbol: str) -> bool:
+    """Structural check: 6 letters, both halves known ISO currency codes.
+
+    Used instead of a quote lookup to recognize FX symbols — equity quote
+    endpoints 404 on currency pairs, so they must never gate FX.
+    """
+    s = (symbol or "").strip().upper().replace("/", "")
+    return len(s) == 6 and s[:3] in _CCY and s[3:] in _CCY
+
 
 def get_fx_rate(pair: str) -> float | None:
     """Latest rate for a 6-letter FX pair, e.g. ``"EURUSD"`` or ``"USDJPY"``.

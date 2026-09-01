@@ -96,6 +96,20 @@ def test_unavailable_role_skips_llm():
     assert out[0].direction is None
 
 
+def test_default_gate_accepts_fx_pairs_without_quote_lookup(monkeypatch):
+    """FX pairs must not be validated against equity quote endpoints
+    (Alpaca /stocks 404s on USDJPY) — the default gate recognizes them
+    structurally instead."""
+    from news_agent.data import quotes
+
+    monkeypatch.setattr(quotes, "validate_symbol", lambda t: False)
+    reg = FakeRegistry(_resp([{"id": 0, "direction": "long",
+                               "tickers": ["USDJPY", "EURUSD", "FAKEXY"],
+                               "asset_class": "fx"}]))
+    out = an.analyze_headlines(_headlines(1), reg)   # default gate
+    assert out[0].tickers == ("USDJPY", "EURUSD")    # FAKEXY: not a ccy pair
+
+
 def test_no_validation_keeps_all_tickers():
     reg = FakeRegistry(_resp([{"id": 0, "tickers": ["NVDA", "MADEUP"]}]))
     out = an.analyze_headlines(_headlines(1), reg, validate=False)

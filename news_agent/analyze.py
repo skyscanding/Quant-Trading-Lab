@@ -135,8 +135,13 @@ def analyze_headlines(headlines: list[Headline], registry, *,
         return []
 
     if validate and validate_fn is None:
-        from .data.quotes import validate_symbol  # lazy: avoids hard data dep
-        validate_fn = validate_symbol
+        from .data import quotes  # lazy: avoids hard data dep
+        from .data.fx import is_fx_pair
+
+        # FX pairs are recognized structurally — equity quote endpoints 404
+        # on them, so they must never decide an FX symbol's validity.
+        def validate_fn(t: str) -> bool:
+            return is_fx_pair(t) or quotes.validate_symbol(t)
 
     parsed: dict[int, dict] = {}
     errors: list[str] = []
@@ -161,19 +166,30 @@ def analyze_headlines(headlines: list[Headline], registry, *,
         log.info("analyze role unavailable; emitting un-enriched NewsItems")
 
     results: list[NewsItem] = []
+    tickers_proposed = tickers_kept = 0
     for i, h in enumerate(headlines):
         p = parsed.get(i)
         if not p:
             results.append(_to_newsitem(h))
             continue
+        tickers_proposed += len(p["tickers"])
         tickers = (_gate_tickers(p["tickers"], validate_fn)
                    if validate and validate_fn else tuple(p["tickers"]))
+        tickers_kept += len(tickers)
         results.append(_to_newsitem(
             h, sentiment=p["sentiment"], direction=p["direction"],
             tickers=tickers, asset_class=p["asset_class"], thesis=p["thesis"]))
 
     report.update(total=len(headlines), analyzed=len(parsed),
-                  errors=sorted(set(errors)))
+                  errors=sorted(set(errors)),
+                  tickers_proposed=tickers_proposed, tickers_kept=tickers_kept)
+    if tickers_proposed and not tickers_kept:
+        # quotes.validate_symbol fails EVERY symbol when no data-provider key
+        # is configured (or the network is down) — a config regression must
+        # not be indistinguishable from a quiet news day.
+        log.warning("ticker gate rejected all %d proposed symbol(s) — "
+                    "check FINNHUB/ALPACA keys and connectivity",
+                    tickers_proposed)
     log.info("analyzed %d/%d headlines (%d chunk errors)",
              len(parsed), len(headlines), len(errors))
     return results
