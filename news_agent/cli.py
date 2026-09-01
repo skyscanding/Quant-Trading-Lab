@@ -31,7 +31,8 @@ def cmd_run(args: argparse.Namespace) -> None:
     cfg = Config.load()
     cfg.fetch_articles = bool(args.articles) or cfg.fetch_articles
     result = run_pipeline(cfg, vendors=args.vendors, sections=args.sections,
-                          export=not args.no_export)
+                          export=not args.no_export,
+                          signals=bool(args.signals), preset=args.preset)
     r = result.report
     print(f"\nrun #{result.run_id}: {result.raw_count} raw -> "
           f"{result.kept_count} kept")
@@ -39,6 +40,18 @@ def cmd_run(args: argparse.Namespace) -> None:
           f"scored={r.get('scored')}/{r.get('total')} fallback={r.get('fallback')}")
     if result.export_path:
         print(f"export:  {result.export_path}")
+    if result.signals is not None:
+        er = result.signals.report
+        print(f"signals: preset={args.preset} candidates={er.get('candidates')} "
+              f"accepted={er.get('accepted')} vetoed={er.get('vetoed')}")
+        for o in result.signals.opportunities:
+            hint = (f"  [{o.option_hint['class']} {o.option_hint['expiry_bucket']}"
+                    f" {o.option_hint['moneyness']}]" if o.option_hint else "")
+            print(f"  {o.direction.upper():5} {o.symbol:8} entry {o.entry_ref:.4g} "
+                  f"stop {o.stop:.4g} target {o.target:.4g} "
+                  f"score {o.score:.2f} [{o.firewall}]{hint}")
+        if result.signals_path:
+            print(f"         -> {result.signals_path}")
     print(f"db:      {cfg.db_path}")
 
 
@@ -88,6 +101,50 @@ def cmd_llm_stats(args: argparse.Namespace) -> None:
     print(f"\ntotal estimated cost: ${total:.4f}")
 
 
+def cmd_monitor(args: argparse.Namespace) -> None:
+    import asyncio
+
+    from .monitor.service import MonitorService
+
+    cfg = Config.load()
+    store = RecordStore(cfg.db_path)
+    svc = MonitorService.create(cfg, store, preset=args.preset,
+                                sections=args.sections,
+                                signals=not args.no_signals)
+    print(f"monitor starting (preset={args.preset}, "
+          f"ticks={'∞' if args.max_ticks is None else args.max_ticks}); "
+          "Ctrl+C to stop")
+    try:
+        summary = asyncio.run(svc.run(max_ticks=args.max_ticks))
+        print(f"monitor done: {summary}")
+    except KeyboardInterrupt:
+        print("\nmonitor interrupted")
+    finally:
+        store.close()
+
+
+def cmd_backtest(args: argparse.Namespace) -> None:
+    from .backtest.replay import run_backtest
+
+    cfg = Config.load()
+    with RecordStore(cfg.db_path) as store:
+        report = run_backtest(store, days=args.days)
+        if args.save:
+            store.save_backtest_report(report)
+    print(f"\nbacktest {report.period}: {report.n_ideas} closed idea(s), "
+          f"{report.n_open} still open, {report.n_no_data} without data")
+    if report.n_ideas == 0:
+        print("no graded ideas — stats not meaningful")
+    else:
+        print(f"hit rate {report.hit_rate:.0%}  avg RR {report.avg_rr:.2f}  "
+              f"maxDD {report.max_dd:.1%}")
+    for preset, stats in report.per_preset.items():
+        print(f"  {preset:12} n={stats['n']:<3} hit {stats['hit_rate']:.0%} "
+              f"avg RR {stats['avg_rr']:.2f}")
+    if args.save:
+        print("saved to backtest_reports")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="news_agent", description="Fused news agent (M0)")
     sub = p.add_subparsers(dest="command", required=True)
@@ -97,6 +154,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--sections", nargs="*", choices=list(SECTIONS))
     r.add_argument("--articles", action="store_true", help="fetch full article bodies")
     r.add_argument("--no-export", action="store_true", help="skip JSON export")
+    r.add_argument("--signals", action="store_true",
+                   help="M1: analyze + signal engine -> opportunities JSON")
+    r.add_argument("--preset", default="normal",
+                   choices=["conservative", "normal", "aggressive"],
+                   help="aggressiveness preset for SL/TP + option hints")
     r.set_defaults(func=cmd_run)
 
     s = sub.add_parser("sources", help="list feeds")
@@ -116,6 +178,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     ls = sub.add_parser("llm-stats", help="LLM call cost/token ledger")
     ls.set_defaults(func=cmd_llm_stats)
+
+    m = sub.add_parser("monitor",
+                       help="M2: continuous session-aware monitor loop")
+    m.add_argument("--preset", default="normal",
+                   choices=["conservative", "normal", "aggressive"])
+    m.add_argument("--sections", nargs="*", choices=list(SECTIONS))
+    m.add_argument("--max-ticks", type=int, default=None,
+                   help="stop after N ticks (default: run until Ctrl+C)")
+    m.add_argument("--no-signals", action="store_true",
+                   help="skip the LLM analyze/signals chain on news refresh")
+    m.set_defaults(func=cmd_monitor)
+
+    u = sub.add_parser("ui", help="M4: desktop app (PySide6)")
+    u.add_argument("--no-autostart", action="store_true")
+    u.set_defaults(func=lambda args: __import__(
+        "news_agent.ui.app", fromlist=["run_app"]).run_app(
+            ["--no-autostart"] if args.no_autostart else []))
+
+    b = sub.add_parser("backtest",
+                       help="M3: forward-grade stored opportunities")
+    b.add_argument("--days", type=int, default=30)
+    b.add_argument("--save", action="store_true",
+                   help="persist the report (feeds the autonomy controller)")
+    b.set_defaults(func=cmd_backtest)
     return p
 
 
