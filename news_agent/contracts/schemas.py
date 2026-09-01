@@ -169,11 +169,15 @@ class Directive(_Contract):
 @dataclass(frozen=True)
 class BacktestReport(_Contract):
     period: str
-    n_ideas: int
+    n_ideas: int                    # closed (resolved) ideas only
     hit_rate: float
     avg_rr: float
     max_dd: float
     per_preset: dict = field(default_factory=dict)
+    # additive v1.1 (2026-08-29): sample-visibility counters so a broken data
+    # feed is distinguishable from a quiet period
+    n_open: int = 0                 # still-live ideas excluded from stats
+    n_no_data: int = 0              # ideas dropped for missing bars
 
 
 # --- ApiState (Qt UI poll snapshot) ------------------------------------------
