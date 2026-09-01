@@ -173,6 +173,23 @@ class AppController:
         self.window.append_alert(f"saved {env_var} to .env")
         self.refresh_models()
 
+    def get_bars(self, symbol: str, lookback_days: int = 150) -> None:
+        """Fetch daily bars off-thread (yfinance is blocking network I/O) and
+        hand them to the window once ready. Fire-and-forget like test_role:
+        the window renders a "loading" state immediately and apply_chart()
+        delivers the result asynchronously."""
+        async def run() -> None:
+            def call():
+                from ..data.daily import get_daily_bars
+                return get_daily_bars(symbol, lookback_days)
+            try:
+                bars = await asyncio.to_thread(call)
+            except Exception:  # noqa: BLE001  (chart panel degrades, not crash)
+                log.exception("chart fetch failed for %s", symbol)
+                bars = None
+            self.window.apply_chart(symbol, bars)
+        asyncio.get_event_loop().create_task(run())
+
     def run_backtest(self) -> None:
         async def run() -> None:
             self.window.backtest_status.setText("running…")
@@ -272,6 +289,7 @@ def run_app(argv: list[str] | None = None) -> int:
         "test_role": lambda role: controller.test_role(role),
         "save_key": lambda env, val: controller.save_key(env, val),
         "run_backtest": lambda: controller.run_backtest(),
+        "get_bars": lambda sym, lookback=150: controller.get_bars(sym, lookback),
     }
     window = MainWindow(callbacks)
     controller = AppController(cfg, store, window,
@@ -359,10 +377,10 @@ def _self_test(app, window, out_dir: Path) -> int:
 
     out_dir.mkdir(parents=True, exist_ok=True)
     names = []
-    for i in range(window.tabs.count()):
-        window.tabs.setCurrentIndex(i)
+    for i in range(window.nav_list.count()):
+        window.nav_list.setCurrentRow(i)
         app.processEvents()
-        label = window.tabs.tabText(i).lower()
+        label = window.nav_list.item(i).text().lower()
         window.grab().save(str(out_dir / f"tab_{i}_{label}.png"))
         names.append(label)
     buttons = [(b.text() or b.objectName(), b.isEnabled())
@@ -372,7 +390,7 @@ def _self_test(app, window, out_dir: Path) -> int:
         "tabs: " + ", ".join(names) + "\n" +
         "\n".join(f"button: {t!r} enabled={e}" for t, e in buttons) + "\n",
         encoding="utf-8")
-    print(f"self-test: {window.tabs.count()} tabs rendered, "
+    print(f"self-test: {window.nav_list.count()} tabs rendered, "
           f"{len(buttons)} buttons found -> {out_dir}")
     return 0
 
