@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -28,9 +28,12 @@ FINNHUB_BASE = "https://finnhub.io/api/v1"
 ALPACA_DATA_URL = "https://data.alpaca.markets/v2"
 _TIMEOUT = 10.0
 
-# validate_symbol memo: symbol -> resolvable? Caches hits AND misses so a
-# batch of extracted tickers costs at most one lookup each per process.
-_symbol_cache: dict[str, bool] = {}
+# validate_symbol memo: symbol -> (resolvable?, checked_at). Only DEFINITIVE
+# answers land here (Quote.definitive) — a 429 or a missing key must never
+# blacklist a real ticker for the life of the monitor (D1) — and even a
+# definitive answer expires after SYMBOL_CACHE_TTL_HOURS.
+SYMBOL_CACHE_TTL_HOURS = 24.0
+_symbol_cache: dict[str, tuple[bool, datetime]] = {}
 
 
 def _env(name: str, *fallbacks: str) -> str:
@@ -168,19 +171,29 @@ def get_quote(symbol: str) -> float | None:
 def validate_symbol(symbol: str) -> bool:
     """True iff ``symbol`` resolves to a real quote — the ticker-validation gate.
 
-    Results are memoized in memory for the process lifetime — hits AND misses —
-    so repeat validation of one symbol never re-hits the network. Blank input
-    is ``False`` without a lookup. Note the fail-open corollary: with no
-    provider keys (or the network down) every symbol validates ``False``.
+    Only definitive answers (``ok`` / ``not_found`` — answers about the SYMBOL)
+    are memoized, and only for ``SYMBOL_CACHE_TTL_HOURS``; a transient miss
+    (``no_provider`` / ``provider_error`` — answers about our plumbing) is
+    re-checked on the next call. Blank input is ``False`` without a lookup.
+    Fail-open corollary: with no provider keys (or the network down) every
+    symbol validates ``False`` for that call, but is never blacklisted.
     """
     sym = (symbol or "").strip().upper()
     if not sym:
         return False
-    if sym in _symbol_cache:
-        return _symbol_cache[sym]
-    result = get_quote(sym) is not None
-    _symbol_cache[sym] = result
-    return result
+    cached = _symbol_cache.get(sym)
+    if cached is not None:
+        ok, checked_at = cached
+        if utcnow() - checked_at < timedelta(hours=SYMBOL_CACHE_TTL_HOURS):
+            return ok
+    result = get_quote_result(sym)
+    ok = result.status == "ok"
+    if result.definitive:
+        _symbol_cache[sym] = (ok, utcnow())
+    else:
+        log.warning("validate_symbol(%s): %s — transient, not memoized",
+                    sym, result.status)
+    return ok
 
 
 def clear_symbol_cache() -> None:

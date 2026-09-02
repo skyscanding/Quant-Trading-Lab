@@ -170,6 +170,11 @@ class AppController:
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         import os
         os.environ[env_var] = value
+        if env_var.startswith(("FINNHUB_", "ALPACA_")):
+            # a mid-session key paste fixes get_quote immediately, but symbols
+            # blacklisted while the key was missing stay poisoned (D1)
+            from ..data.quotes import clear_symbol_cache
+            clear_symbol_cache()
         self.window.append_alert(f"saved {env_var} to .env")
         self.refresh_models()
 

@@ -20,20 +20,26 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Callable
 
+from ..data.fx import is_fx_pair
 from ..models import utcnow
 from ..storage import RecordStore
 from ..macro.windows import classify_window, detect_surprises
 from .cotrigger import Alert, CoTrigger
-from .feed import OVERNIGHT_FX, detect_moves
+from .feed import OVERNIGHT_FX, PriceSnapshot, detect_moves
 from .notify import Notifier
 from .sessions import cadence_minutes, market_session
 
 log = logging.getLogger("news_agent.monitor.service")
 
 _STATE_KEY = "monitor"
+
+# ceiling on symbols polled per tick; beyond it the most recently affirmed
+# watchlist entries win (D16 — the stage must stay boundable)
+MAX_UNIVERSE = 60
 
 
 def _parse(iso: str | None) -> datetime | None:
@@ -54,7 +60,8 @@ class MonitorService:
                  calendar_refresh_hours: float = 6.0,
                  preset: str = "normal",
                  backtest_fn: Callable[[], object] | None = None,
-                 focus_fn: Callable[[], object] | None = None) -> None:
+                 focus_fn: Callable[[], object] | None = None,
+                 snapshot_timeout_s: float | None = None) -> None:
         self.store = store
         self.notifier = notifier or Notifier()
         self.cotrigger = cotrigger or CoTrigger(now_fn=now_fn)
@@ -69,6 +76,8 @@ class MonitorService:
         self.preset = preset                    # live, directive-adjustable
         self._backtest = backtest_fn
         self._focus = focus_fn
+        # None -> half the session cadence, resolved per tick (D16)
+        self._snapshot_timeout_s = snapshot_timeout_s
         self._stop = asyncio.Event()
         self._items_cache: list = []            # last refreshed NewsItems
         self._last_backtest_date: str | None = None
@@ -173,7 +182,7 @@ class MonitorService:
         state = self.store.state_get(_STATE_KEY, {}) or {}
         last_news = _parse(state.get("last_news_at"))
         last_cal = _parse(state.get("last_calendar_at"))
-        baseline: dict[str, float] = dict(state.get("baseline") or {})
+        baseline = self._restore_baseline(state.get("baseline"))
         # baseline identity = date + session, so a restart days later in the
         # same session *label* cannot reuse a stale baseline
         baseline_key: str | None = state.get("baseline_key")
@@ -215,8 +224,29 @@ class MonitorService:
         log.info("monitor exiting: %s", summary)
         return summary
 
+    @staticmethod
+    def _restore_baseline(raw) -> dict[str, PriceSnapshot]:
+        """Read a persisted baseline in either shape (H1 both-forms rule):
+        v2 ``{"schema": 2, "prices": {sym: snapshot-dict}}`` or the legacy v1
+        bare ``{sym: float}``. Unreadable state degrades to empty, not a crash
+        before the first tick."""
+        try:
+            if not raw:
+                return {}
+            if isinstance(raw, dict) and raw.get("schema") == 2:
+                return {s: PriceSnapshot(**d)
+                        for s, d in (raw.get("prices") or {}).items()}
+            return {s: PriceSnapshot(symbol=s, price=float(p),
+                                     asset="fx" if is_fx_pair(s) else "equity",
+                                     at="")
+                    for s, p in raw.items()}
+        except Exception:  # noqa: BLE001  (state blob is untrusted on restart)
+            log.warning("unreadable persisted baseline; starting fresh",
+                        exc_info=True)
+            return {}
+
     async def _tick(self, now: datetime, *, last_news, last_cal,
-                    baseline: dict[str, float], baseline_key,
+                    baseline: dict[str, PriceSnapshot], baseline_key,
                     failures: dict[str, int]):
         """One monitor tick; returns the updated cursor tuple."""
         # 1. economic calendar
@@ -265,18 +295,33 @@ class MonitorService:
         key = f"{now.date().isoformat()}:{session}"
         if baseline_key != key:
             baseline, baseline_key = {}, key        # new session instance
-        snaps = await asyncio.to_thread(self._snapshot, self._universe(session))
+        universe = self._universe(session)
+        timeout = self._snapshot_timeout_s
+        if timeout is None:
+            timeout = self._cadence_seconds(now, session) * 0.5
+        try:
+            snaps = await asyncio.wait_for(
+                asyncio.to_thread(self._snapshot, universe), timeout=timeout)
+        except (asyncio.TimeoutError, TimeoutError):
+            log.warning("price snapshot exceeded its %.0fs budget; "
+                        "empty this tick", timeout)
+            snaps = {}
+        # the one stage that had no degradation counter (D2): an empty
+        # snapshot for a non-empty universe is a failure, not a quiet market
+        self._bump(failures, "prices", bool(snaps) or not universe, now)
         for sym, snap in snaps.items():
-            baseline.setdefault(sym, snap.price)
+            baseline.setdefault(sym, snap)          # whole snapshot (D28)
         for alert in self.cotrigger.check(
-                detect_moves(baseline, snaps), self._items_cache):
+                detect_moves({s: b.price for s, b in baseline.items()}, snaps),
+                self._items_cache):
             self.notifier.send(alert)
 
         # 5. persist cursor
         self.store.state_set(_STATE_KEY, {
             "last_news_at": last_news.isoformat() if last_news else None,
             "last_calendar_at": last_cal.isoformat() if last_cal else None,
-            "baseline": baseline,
+            "baseline": {"schema": 2,               # H1: versioned shape
+                         "prices": {s: asdict(b) for s, b in baseline.items()}},
             "baseline_key": baseline_key,
             "failures": failures,
             "notify_sink_failures": self.notifier.consecutive_sink_failures,
@@ -484,7 +529,18 @@ class MonitorService:
             symbols.update(getattr(item, "tickers", ()) or ())
         if session in ("overnight", "weekend"):
             symbols.update(OVERNIGHT_FX)
-        return sorted(symbols)
+        ordered = sorted(symbols)
+        if len(ordered) > MAX_UNIVERSE:             # D16: bounded stage
+            try:
+                states = self.store.watchlist_states()
+            except Exception:  # noqa: BLE001  (cap must not kill the tick)
+                states = {}
+            ordered.sort(key=lambda s: states.get(s, {}).get("at") or "",
+                         reverse=True)              # most recently affirmed
+            log.warning("universe capped at %d symbols (%d candidates)",
+                        MAX_UNIVERSE, len(ordered))
+            ordered = sorted(ordered[:MAX_UNIVERSE])
+        return ordered
 
     @staticmethod
     def _due(last: datetime | None, now: datetime, minutes: float) -> bool:
