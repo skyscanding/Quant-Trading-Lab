@@ -388,3 +388,84 @@ def test_stop_wakes_and_exits_cleanly(tmp_path):
     summary = asyncio.run(scenario())
     assert summary["stopped"] is True
     assert summary["ticks"] >= 1
+
+
+# --- P2-3: prices degradation stage, tick bound, baseline provenance ---------
+
+def test_price_stage_bumps_degradation(tmp_path):
+    """An empty snapshot for a non-empty universe is a FAILURE, not a quiet
+    market (D2) — three in a row must escalate."""
+    clock = FakeClock(utc(2026, 9, 4, 14))
+    sent: list = []
+    svc, store, _ = make_service(tmp_path, clock, prices=lambda syms: {},
+                                 sent=sent)
+    store.watchlist_set("NVDA", "WATCH", "seed")
+    asyncio.run(svc.run(max_ticks=4))
+    degraded = [a for a in sent if a.kind == "monitor_degraded"]
+    assert len(degraded) == 1
+    assert "prices" in degraded[0].title
+    assert store.state_get("monitor")["failures"]["prices"] >= 3
+
+
+def test_empty_universe_is_not_a_price_failure(tmp_path):
+    clock = FakeClock(utc(2026, 9, 4, 14))
+    svc, store, sent = make_service(tmp_path, clock, prices=lambda syms: {})
+    asyncio.run(svc.run(max_ticks=4))
+    assert not [a for a in sent if a.kind == "monitor_degraded"]
+    assert store.state_get("monitor")["failures"].get("prices", 0) == 0
+
+
+def test_snapshot_budget_bounds_the_tick(tmp_path):
+    """A hung snapshot cannot park the loop past its budget (D16)."""
+    import time as _time
+    from news_agent.monitor.feed import PriceSnapshot
+    clock = FakeClock(utc(2026, 9, 4, 14))
+
+    def hung(symbols):
+        _time.sleep(0.5)
+        return {"NVDA": PriceSnapshot("NVDA", 100.0, "equity", "t")}
+
+    svc, store, sent = make_service(tmp_path, clock, prices=hung,
+                                    snapshot_timeout_s=0.05)
+    store.watchlist_set("NVDA", "WATCH", "seed")
+    asyncio.run(svc.run(max_ticks=1))
+    state = store.state_get("monitor")
+    assert state["failures"]["prices"] == 1          # timeout counted as failure
+    assert state["baseline"] in ({}, {"schema": 2, "prices": {}})  # nothing seeded
+
+
+def test_baseline_persists_snapshots_with_schema_marker(tmp_path):
+    """The baseline stores whole snapshots under a versioned blob (D28/H1)."""
+    from news_agent.monitor.feed import PriceSnapshot
+    clock = FakeClock(utc(2026, 9, 4, 14))
+
+    def prices(symbols):
+        return {"NVDA": PriceSnapshot("NVDA", 100.0, "equity",
+                                      clock.now_fn().isoformat())}
+
+    svc, store, _ = make_service(tmp_path, clock, prices=prices)
+    store.watchlist_set("NVDA", "WATCH", "seed")
+    asyncio.run(svc.run(max_ticks=1))
+    raw = store.state_get("monitor")["baseline"]
+    assert raw["schema"] == 2
+    assert raw["prices"]["NVDA"]["price"] == 100.0
+    assert raw["prices"]["NVDA"]["at"]               # per-symbol stamp survives
+
+
+def test_legacy_float_baseline_still_restores(tmp_path):
+    """A v1 bare-float baseline blob is read, not wiped (H1 both-forms rule)."""
+    from news_agent.monitor.feed import PriceSnapshot
+    clock = FakeClock(utc(2026, 9, 4, 14))          # Friday 10:00 ET, regular
+
+    def prices(symbols):
+        return {"NVDA": PriceSnapshot("NVDA", 103.0, "equity",
+                                      clock.now_fn().isoformat())}
+
+    svc, store, _ = make_service(tmp_path, clock, prices=prices)
+    store.watchlist_set("NVDA", "WATCH", "seed")
+    store.state_set("monitor", {"baseline": {"NVDA": 100.0},
+                                "baseline_key": "2026-09-04:regular"})
+    asyncio.run(svc.run(max_ticks=1))
+    raw = store.state_get("monitor")["baseline"]
+    assert raw["schema"] == 2
+    assert raw["prices"]["NVDA"]["price"] == 100.0   # old anchor kept, not 103

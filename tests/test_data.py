@@ -430,3 +430,40 @@ def test_config_exposes_market_data_keys(monkeypatch):
     assert cfg.finnhub_api_key == "fh"
     assert cfg.alpaca_api_key == "ak"
     assert cfg.alpaca_secret_key == "sk"
+
+
+# ---------------------------------------------------------------------------
+# P2-3 / D1: definitive-only validate_symbol memo with TTL
+# ---------------------------------------------------------------------------
+
+def test_validate_symbol_does_not_cache_transient_failure(monkeypatch):
+    """A 429 must never blacklist a real ticker for the process lifetime."""
+    monkeypatch.setenv("FINNHUB_API_KEY", "t")
+    _fake_httpx(monkeypatch, [_FakeResp(status_code=429),
+                              _FakeResp(payload={"c": 101.5})])
+    assert quotes.validate_symbol("AAPL") is False    # fail-open on the blip
+    assert quotes.validate_symbol("AAPL") is True     # re-checked, recovered
+
+
+def test_validate_symbol_caches_not_found(monkeypatch):
+    """not_found is ABOUT the symbol -> definitive, stays memoized."""
+    monkeypatch.setenv("FINNHUB_API_KEY", "t")
+    calls = _fake_httpx(monkeypatch, [_FakeResp(payload={"c": 0})])
+    assert quotes.validate_symbol("FAKETICK") is False
+    assert quotes.validate_symbol("FAKETICK") is False
+    assert len(calls) == 1                            # no second lookup
+
+
+def test_validate_symbol_memo_expires_after_ttl(monkeypatch):
+    """Even definitive answers get a bounded life (SYMBOL_CACHE_TTL_HOURS)."""
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setenv("FINNHUB_API_KEY", "t")
+    calls = _fake_httpx(monkeypatch, [_FakeResp(payload={"c": 101.5}),
+                                      _FakeResp(payload={"c": 102.5})])
+    t = {"now": datetime(2026, 9, 4, 14, 0, tzinfo=timezone.utc)}
+    monkeypatch.setattr(quotes, "utcnow", lambda: t["now"])
+    assert quotes.validate_symbol("AAPL") is True
+    assert len(calls) == 1
+    t["now"] += timedelta(hours=quotes.SYMBOL_CACHE_TTL_HOURS, minutes=1)
+    assert quotes.validate_symbol("AAPL") is True
+    assert len(calls) == 2                            # memo expired, re-checked

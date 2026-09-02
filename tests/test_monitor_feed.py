@@ -51,3 +51,62 @@ def test_detect_moves_needs_baseline():
                                  fx_fn=lambda s: None)
     assert feed.detect_moves({}, snaps) == []
     assert feed.detect_moves({"NVDA": 0.0}, snaps) == []   # zero-baseline guard
+
+
+# ---------------------------------------------------------------------------
+# P2-3 / D28 + D16: per-symbol timestamps, snapshot budget
+# ---------------------------------------------------------------------------
+
+def _ticking_clock(step_s: float = 30.0):
+    from datetime import datetime, timedelta, timezone
+    t = {"now": datetime(2026, 9, 4, 14, 0, tzinfo=timezone.utc)}
+
+    def now_fn():
+        return t["now"]
+
+    def advance():
+        t["now"] += timedelta(seconds=step_s)
+
+    return now_fn, advance
+
+
+def test_snapshot_at_is_per_symbol():
+    """``at`` is stamped at each successful fetch, not once pre-loop (D28)."""
+    now_fn, advance = _ticking_clock(30.0)
+
+    def quote(sym):
+        advance()
+        return 100.0
+
+    snaps = feed.snapshot_prices(["NVDA", "AMD"], quote_fn=quote,
+                                 fx_fn=lambda s: None, now_fn=now_fn)
+    assert snaps["NVDA"].at != snaps["AMD"].at
+
+
+def test_snapshot_budget_caps_symbols(caplog):
+    """max_symbols bounds the pass fail-open: PARTIAL dict + warning (D16)."""
+    import logging
+    with caplog.at_level(logging.WARNING, logger="news_agent.monitor.feed"):
+        snaps = feed.snapshot_prices(
+            ["NVDA", "AMD", "MSFT", "TSLA"],
+            quote_fn=lambda s: 10.0, fx_fn=lambda s: None,
+            budget=feed.SnapshotBudget(max_symbols=2))
+    assert len(snaps) == 2
+    assert any("budget" in r.message for r in caplog.records)
+
+
+def test_snapshot_budget_deadline_stops_the_pass(caplog):
+    """stage_deadline_s cuts off a slow pass; symbols already fetched survive."""
+    import logging
+    now_fn, advance = _ticking_clock(30.0)
+
+    def quote(sym):
+        advance()                       # each fetch "takes" 30s
+        return 10.0
+
+    with caplog.at_level(logging.WARNING, logger="news_agent.monitor.feed"):
+        snaps = feed.snapshot_prices(
+            ["NVDA", "AMD", "MSFT"], quote_fn=quote, fx_fn=lambda s: None,
+            budget=feed.SnapshotBudget(stage_deadline_s=45.0), now_fn=now_fn)
+    assert 1 <= len(snaps) < 3          # partial, never empty, never complete
+    assert any("budget" in r.message for r in caplog.records)
