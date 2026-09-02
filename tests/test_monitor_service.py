@@ -161,7 +161,7 @@ def test_macro_surprise_alert_and_persistence(tmp_path):
 
 
 def test_new_opportunity_alert_and_storage(tmp_path):
-    from tests.test_storage_taxonomy import make_opp
+    from tests.factories import make_opp
     clock = FakeClock(utc(2026, 9, 4, 14))
     opp = make_opp()
     svc, store, sent = make_service(tmp_path, clock,
@@ -240,7 +240,7 @@ def test_degradation_alert_after_consecutive_stage_failures(tmp_path):
 
 
 def test_restart_does_not_resend_opportunity_alert(tmp_path):
-    from tests.test_storage_taxonomy import make_opp
+    from tests.factories import make_opp
     clock = FakeClock(utc(2026, 9, 4, 14))
     opp = make_opp()
     svc1, store1, sent1 = make_service(
@@ -290,7 +290,7 @@ def test_stale_baseline_not_reused_across_days(tmp_path):
 # --- W3 wiring: autonomy cycle, task board, watchlist ------------------------
 
 def test_nightly_backtest_runs_once_and_demotes_on_failure(tmp_path):
-    from tests.test_guard import report
+    from tests.factories import report
 
     clock = FakeClock(utc(2026, 9, 4, 21))          # Friday 17:00 ET afterhours
     calls = []
@@ -312,7 +312,7 @@ def test_nightly_backtest_runs_once_and_demotes_on_failure(tmp_path):
 
 
 def test_promotion_after_three_passing_nightlies(tmp_path):
-    from tests.test_guard import report
+    from tests.factories import report
 
     clock = FakeClock(utc(2026, 9, 4, 21))
     svc, store, sent = make_service(tmp_path, clock,

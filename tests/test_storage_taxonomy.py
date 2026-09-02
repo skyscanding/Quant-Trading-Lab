@@ -4,25 +4,15 @@ from __future__ import annotations
 import pytest
 
 from news_agent.contracts.schemas import (BacktestReport, Directive,
-                                          MacroEvent, Opportunity)
+                                          MacroEvent)
 from news_agent.storage import RecordStore
+from tests.factories import make_opp
 
 
 @pytest.fixture
 def store(tmp_path):
     with RecordStore(tmp_path / "t.db") as s:
         yield s
-
-
-def make_opp(**overrides) -> Opportunity:
-    base = dict(id="nvda-long-abc123", asset="equity", symbol="NVDA",
-                direction="long", entry_ref=100.0, stop=97.0, target=105.0,
-                atr=2.0, score=0.6, thesis="AI demand",
-                news_ids=("https://x/1",), firewall="pass", preset="normal",
-                option_hint={"class": "call", "expiry_bucket": "2-6w",
-                             "moneyness": "ATM"})
-    base.update(overrides)
-    return Opportunity(**base)
 
 
 def make_event(**overrides) -> MacroEvent:

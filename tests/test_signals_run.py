@@ -38,11 +38,13 @@ ENGINE_STUBS = dict(quote_fn=lambda s: 100.0, bars_fn=lambda s: object(),
 
 def test_full_chain_writes_contract_valid_artifact(tmp_config):
     reg = FakeRegistry(ANALYZE_RESP)
+    # Exercise the offline gate deliberately: reject every ticker so the chain
+    # never reaches the real validate_symbol (which would hit the network). This
+    # keeps the suite hermetic — see conftest's no-network guard (D8).
     result, path = analyze_and_signal(
         _headlines(), tmp_config, registry=reg, out_dir=tmp_config.output_dir,
-        validate_fn=None, **ENGINE_STUBS)
-    # analyze validate gate: with no data keys validate_symbol fails everything,
-    # so the chain must inject its own gate for offline runs — see below.
+        validate_fn=lambda t: False, **ENGINE_STUBS)
+    assert result.opportunities == ()
     assert path is not None and path.exists()
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["preset"] == "normal"

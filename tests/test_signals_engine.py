@@ -5,17 +5,9 @@ import random
 
 import pytest
 
-from news_agent.contracts.schemas import NewsItem, Opportunity
+from news_agent.contracts.schemas import Opportunity
 from news_agent.signals import engine
-
-
-def make_item(title="Story", url="https://x/1", *, score=7.0, sentiment=None,
-              direction=None, tickers=(), asset_class=None, thesis="") -> NewsItem:
-    return NewsItem(title=title, url=url, vendor="Reuters", section="Markets",
-                    published=None, age_hours=1.0, score=score,
-                    sentiment=sentiment, direction=direction,
-                    tickers=tuple(tickers), asset_class=asset_class,
-                    thesis=thesis)
+from tests.factories import make_item
 
 
 def run(items, **kw):

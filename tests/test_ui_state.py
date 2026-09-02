@@ -9,7 +9,7 @@ import pytest
 from news_agent.contracts.schemas import ApiState, MacroEvent
 from news_agent.storage import RecordStore
 from news_agent.ui import state as ui_state
-from tests.test_storage_taxonomy import make_opp
+from tests.factories import make_opp
 
 
 @pytest.fixture

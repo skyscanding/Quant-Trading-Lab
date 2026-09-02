@@ -6,7 +6,7 @@ import inspect
 import pytest
 
 from news_agent.paper import alpaca_paper
-from tests.test_storage_taxonomy import make_opp
+from tests.factories import make_opp
 
 
 def test_only_paper_endpoint_exists_in_module():

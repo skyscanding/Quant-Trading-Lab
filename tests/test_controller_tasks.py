@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from news_agent.autonomy import guard
 from news_agent.autonomy.controller import ControllerInputs, decide
 from news_agent.autonomy.tasks import TaskBoard
-from tests.test_guard import report
+from tests.factories import report
 
 NOW = "2026-09-04T14:00:00+00:00"
 

@@ -5,18 +5,14 @@ from __future__ import annotations
 import pytest
 
 from news_agent.autonomy import guard
-from news_agent.contracts.schemas import BacktestReport, Directive
+from news_agent.contracts.schemas import Directive
+from tests.factories import report
 
 
 def directive(**overrides) -> Directive:
     base = dict(id="d1", reason="test reason", evidence_refs=("bt:1",))
     base.update(overrides)
     return Directive(**base)
-
-
-def report(hit=0.6, rr=1.2, n=10, dd=0.05, period="p") -> BacktestReport:
-    return BacktestReport(period=period, n_ideas=n, hit_rate=hit, avg_rr=rr,
-                          max_dd=dd)
 
 
 # --- directive validation ----------------------------------------------------

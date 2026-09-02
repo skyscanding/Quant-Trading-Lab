@@ -7,8 +7,7 @@ import pytest
 
 from news_agent import watchlist
 from news_agent.storage import RecordStore
-from tests.test_signals_engine import make_item
-from tests.test_storage_taxonomy import make_opp
+from tests.factories import make_item, make_opp
 
 
 class Clock:

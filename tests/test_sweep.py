@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from news_agent.backtest import sweep
-from tests.test_replay import CREATED, bars, opp
+from tests.factories import CREATED, bars, opp
 
 
 def _fixture():

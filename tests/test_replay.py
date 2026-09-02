@@ -9,32 +9,10 @@ Intrabar tie rules (explicit, conservative):
 """
 from __future__ import annotations
 
-import pandas as pd
 import pytest
 
 from news_agent.backtest import replay
-from news_agent.contracts.schemas import Opportunity
-
-
-def bars(rows) -> pd.DataFrame:
-    """rows: (date, open, high, low, close)."""
-    idx = pd.DatetimeIndex([r[0] for r in rows])
-    return pd.DataFrame({"open": [r[1] for r in rows],
-                         "high": [r[2] for r in rows],
-                         "low": [r[3] for r in rows],
-                         "close": [r[4] for r in rows],
-                         "volume": [1e6] * len(rows)}, index=idx)
-
-
-def opp(direction="long", stop=97.0, target=105.0, **kw) -> Opportunity:
-    base = dict(id="t-1", asset="equity", symbol="NVDA", direction=direction,
-                entry_ref=100.0, stop=stop, target=target, atr=2.0, score=0.6,
-                thesis="t", news_ids=("u",), firewall="pass", preset="normal")
-    base.update(kw)
-    return Opportunity(**base)
-
-
-CREATED = "2026-09-01T20:00:00+00:00"
+from tests.factories import CREATED, bars, opp
 
 
 def test_long_hits_target():

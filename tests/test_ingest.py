@@ -1,8 +1,9 @@
 """Ingestion-layer tests: models, sources registry, dedupe, fetch, article."""
 from __future__ import annotations
 
-import conftest
 import pytest
+
+from tests.factories import make_rss
 
 from news_agent import fetch as fetch_mod
 from news_agent.article import extract_text
@@ -101,7 +102,7 @@ def test_extract_text_truncates():
 # --- fetch (mocked network) --------------------------------------------------
 def test_fetch_feed_parses_rss(monkeypatch):
     monkeypatch.setattr(fetch_mod, "_fetch_raw",
-                        lambda url, client=None: conftest.make_rss(
+                        lambda url, client=None: make_rss(
                             title="Fed signals rate cut", link="https://ex.com/fed"))
     src = FeedSource("Reuters", "Macro", "native", "https://feed")
     items = fetch_feed(src)
@@ -124,7 +125,7 @@ def test_fetch_feed_scrape_mode_extracts_anchors(monkeypatch):
 
 def test_fetch_all_is_failopen(monkeypatch):
     def flaky(url, client=None):
-        return conftest.make_rss() if "good" in url else None
+        return make_rss() if "good" in url else None
     monkeypatch.setattr(fetch_mod, "_fetch_raw", flaky)
     sources = [FeedSource("Good", "Markets", "native", "https://good/feed"),
                FeedSource("Dead", "Markets", "native", "https://dead/feed")]

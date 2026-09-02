@@ -1,13 +1,18 @@
-# News_agent — One-Month Development Plan (M1 → M4 + Autonomy)
+# News_agent — Development Plan v2 (Phase 1: M1 → M4 + Autonomy · Phase 2: market-data provenance)
 
-> Drafted 2026-08-29. Successor document to [WORKSPACE_INSPECTION.md](WORKSPACE_INSPECTION.md)
-> (locked decisions + M0–M4 roadmap). M0 is **done and hardened** (52 tests green:
-> concurrent ingestion, multi-provider LLM ranking, SQLite + JSONL audit, SSRF guard,
-> `news_YYYY-MM-DD.json` export contract preserved).
+> Drafted 2026-08-29; **v2 2026-09-02**. Successor document to
+> [WORKSPACE_INSPECTION.md](WORKSPACE_INSPECTION.md) (locked decisions + M0–M4 roadmap).
 >
-> Development cycle: **Mon 2026-09-01 → Fri 2026-09-26** (4 weeks), weekend of
-> 09-27/28 as buffer. Built with Claude Code (Opus 4.8 / Opus 5 default; **Fable 5**
-> for tasks marked `[FABLE]`).
+> **Phase 1 (M0 → M4) is COMPLETE** (2026-08-29 → 09-02, ahead of the planned
+> 09-26 close): 342 tests green, PySide6 desktop app delivered and verified
+> function-by-function. Sections 0–6 below are retained as the Phase-1 record.
+>
+> **Phase 2 (active)**: the market-data provenance restructure specified in
+> [RESTRUCTURE_MARKET_DATA.md](RESTRUCTURE_MARKET_DATA.md) — 29 adversarially
+> confirmed defects, a new `Quote` contract, and a hermetic test suite. See §7.
+> Companion tracker for non-technical review: [DEVELOPMENT_PLAN_SIMPLE.md](DEVELOPMENT_PLAN_SIMPLE.md).
+>
+> Built with Claude Code — model assignment and effort policy in §0.
 
 ---
 
@@ -26,10 +31,23 @@
 2. **Autonomy layer** — the system deploys its own scheduled tasks, decides what areas to focus on, adjusts analysis/strategy aggressiveness (within hard firewall limits), and runs backtests automatically to validate itself.
 3. **One-month cycle**, workload sized for Claude Code multi-agent development (parallel workstreams, not single-developer pacing).
 
-**Model marking convention** (used on every task below):
-- `[FABLE]` — run with **Claude Fable 5** (`claude-fable-5`): complex algorithmic work, control-loop / state-machine / concurrency code, risk-control logic, backtest correctness, Qt-thread/asyncio bridging. These are the tasks where a subtle bug costs money or silently corrupts signals.
-- `[OPUS]` — Opus 4.8 / Opus 5 (`claude-opus-4-8` / `claude-opus-5`): everything else — adapters, schemas, UI widgets, prompts, tests, docs.
-- Reviews: every `[FABLE]` deliverable also gets an adversarial multi-agent review pass (as was done for M0) before its milestone gate.
+**Model & effort policy** *(regularised in v2 — replaces the Phase-1 marking convention; Phase-1 task tags below are kept as historical record)*:
+
+Every task is tagged `[MODEL/effort]`. The model is chosen by task **category**, the
+effort tier by **blast radius** — how expensive a subtle bug is. Neither is ad-hoc
+per task; both come from this table:
+
+| Category | Model | Effort | Rationale |
+|---|---|---|---|
+| Risk/firewall logic, backtest correctness, timezone/session math, concurrency & state machines, cache-poisoning semantics | **Fable 5** (`claude-fable-5`) | **high** | A subtle bug silently corrupts signals or flatters the autonomy dial |
+| Data adapters returning contract types; threading provenance through engine/firewall | **Fable 5** | **medium** | Cross-module contract work, but each step is well-specified |
+| Contract/schema edits, storage migrations, test-suite refactors, persistence plumbing, UI state | **Opus 4.8** (`claude-opus-4-8`) | **medium** | Mechanical once the schema is frozen; defaults-only rules bound the risk |
+| Env/config robustness, date-string fixes, docs, `.env.example`, one-line cross-repo repoints | **Opus 4.8** | **low** | Small, isolated, easily verified |
+| Adversarial review of every `[FABLE]` deliverable (2 reviewer agents: python-reviewer + silent-failure-hunter) | **Opus 4.8** | **high** | Independent eyes; findings fixed with regression tests before the gate closes |
+
+Rules: effort tiers are set when the task enters the plan, not renegotiated mid-task;
+a task that turns out to straddle categories takes the **higher** model/effort; every
+`[FABLE/*]` deliverable still gets the adversarial review pass before its gate.
 
 ---
 
@@ -220,6 +238,95 @@ Prerequisites the M1 workstreams hard-depend on. The 2026-08-29 build review fou
 - Each `[FABLE]` module gets: design note in docstring, property/golden tests, adversarial multi-agent review before its gate.
 - Daily: run `pytest` + one real pipeline run; append notable decisions to this file's changelog.
 
+---
+
+## 7. Phase 2 — Market-data provenance restructure (2026-09-02 →)
+
+Authoritative spec: [RESTRUCTURE_MARKET_DATA.md](RESTRUCTURE_MARKET_DATA.md)
+(29 confirmed defects D1–D29, hazards H1–H12, refuted claims §9.3 — do not
+relitigate those). One design change transfers from the Webull inspection:
+**data quality as three independent axes** (kind / staleness / coverage) on a
+new frozen `Quote` contract. Everything else Webull-shaped was rejected with
+evidence.
+
+**Window:** Tue 09-02 → Wed 09-09, buffer to Fri 09-12. Steps run strictly in
+order; each ends with a green suite. Steps 8/9 and the Trading_agent repoint are
+separate commits/PRs, never mixed into steps 0–7.
+
+**Decisions adopted** (from §10 of the spec, all recommended defaults):
+`validate_symbol` stays `bool` (Q1); staleness is **labelled, never gated** in
+this phase (Q2); Trading_agent repoint = option (a), separate commit (Q3);
+`ApiState` move deferred to its own PR (Q4); keep `CNH`, fix docstring (Q5);
+`MAX_STALE_DAYS=4` warning-only (Q6); minimum-viable FX-pair narrowing, majors
+only (Q7); **step 0 blocks everything** (Q8).
+
+### Required skill invocations — BLOCKING
+
+> **Suspension rule:** any session that has read the user's Phase-2 prompt and/or
+> this plan / RESTRUCTURE_MARKET_DATA.md but has **not yet invoked the required
+> skills for the step it is about to execute must SUSPEND** — do no production or
+> test edits, state which skills are missing, and invoke them (or wait for the
+> user to invoke them) before proceeding. Reading the documents is not a licence
+> to start; the skill invocation is.
+
+Baseline for **every** Phase-2 step (invoke before the first edit of the session):
+`ecc-tdd-workflow` (failing test → implement → green), `ecc-python-patterns`,
+`ecc-python-testing`. Then per step:
+
+| Step(s) | Additional required skills | Why |
+|---|---|---|
+| P2-0 | `ecc-ai-regression-testing` | hermetic-suite design, sandbox-mode testing, AI-blind-spot regression patterns |
+| P2-1, P2-4, P2-4c, P2-4d | `ecc-contract-first` | schema-first change protocol: change `contracts/schemas.py`, regenerate JSON Schemas, then implement |
+| P2-2, P2-3, P2-5, P2-5b | *(baseline only — Fable-tier code)* | correctness lives in the tests; TDD baseline covers it |
+| P2-R1 + every gate (P2-A/B/C) | `ecc-verification-loop`, `ecc-coding-standards` | gate closure = full verification pass + standards review of the diff |
+| P2-8, P2-9, P2-X (separate PRs/commits) | `ecc-contract-first`, `ecc-git-workflow` | boundary changes shipped as isolated, reviewable commits |
+
+Subagents (python-reviewer, silent-failure-hunter, tdd-guide) do **not** inherit
+skills — pass the relevant skill's conventions into the agent prompt (per the
+global CLAUDE.md rule).
+
+### Task table
+
+| Step | Task (defects closed) | Model/effort | Status |
+|---|---|---|---|
+| **P2-0** | Hermetic test suite: env snapshot/restore autouse fixture, no-outbound-sockets meta-test, `tests/factories.py` extraction, wiring + `run_backtest` tests (D8, D9, D22, D23, D24) — **tests/ only, blocks all later steps** | `[OPUS/med]` | **done ✅** |
+| **P2-1** | `Quote` contract + `DATA_LEVELS`/`QUOTE_STATUS` vocabularies; exporter fixes: null-aware enums, PEP-604 unions (D20, D21); regenerate schemas | `[OPUS/med]` | pending |
+| **P2-2** | Producers return `Quote` with status causes + three axes populated; `get_quote`/`get_fx_rate` keep float shims (D2, D3) | `[FABLE/med]` | pending |
+| **P2-3** | Definitive-only symbol cache + TTL + `save_key` cache clear (D1); price-stage `_bump` (D2); snapshot budget + `wait_for` tick bound (D16); per-symbol timestamps + snapshot-valued baseline (D28) | `[FABLE/high]` | pending |
+| **P2-4** | Persist provenance on `Opportunity` (defaulted fields + idempotent ALTER), `created_at` surfaced, `FIREWALL_VERDICTS` + `firewall_codes`, `levels_source` stored **and rendered** (D5, D10, D18, D25) | `[FABLE/high]` | pending |
+| **P2-4b** | `news_enrichment` table + save/lookup, wired from signals run + monitor (D11) | `[OPUS/med]` | pending |
+| **P2-4c** | `weight_source`/`evidence_weight` on `NewsItem`; engine uses LLM weights only; fix zero-score inversion (D17) | `[FABLE/high]` | pending |
+| **P2-4d** | `ApiState.section_errors` + UI badge — broken store ≠ quiet market (D19) | `[OPUS/med]` | pending |
+| **P2-5** | Replay grades in the **frame's own calendar** — kills the FX look-ahead that flatters autonomy promotion (D4); sweep key alignment as free cleanup | `[FABLE/high]` | pending |
+| **P2-5b** | `sessions.session_instance` ET-anchored baseline key, fail-open to previous key (D13) — **test in EST** | `[FABLE/med]` | pending |
+| **P2-5c** | Co-trigger age recomputed from `published` at check time; undated items skipped by default (D14) — **must land before P2-5e** (H12) | `[OPUS/med]` | pending |
+| **P2-5d** | FX-pair sanity (reject self-pairs, majors allowlist), no-price streak escalation, implausible-move ceilings (D26, D27) | `[OPUS/low]` | pending |
+| **P2-5e** | Persist co-trigger news cache across restarts; rehydrated ages derived from `published`, never stored (D15) | `[OPUS/med]` | pending |
+| **P2-6** | `.env` BOM (`utf-8-sig`), CRLF preservation, document market-data vars in `.env.example` (D6) | `[OPUS/low]` | pending |
+| **P2-7** | Backtest date window computed in Python, ISO-vs-ISO comparison (D7) | `[OPUS/low]` | pending |
+| **P2-R1** | Adversarial review gate: 2-agent review of P2-2/3/4/4c/5/5b, findings fixed + regression-tested | `[OPUS/high]` | pending |
+| **P2-8** | *(separate PR)* Move `ApiState` out of `contracts/` (O2) | `[OPUS/low]` | pending |
+| **P2-9** | *(separate PR)* Single definition of the legacy wire contract (D29) | `[OPUS/low]` | pending |
+| **P2-X** | *(separate commit, other repo)* Repoint `Trading_agent/config.py:112` to `News_agent/output` + `news_export_found` flag on `PremarketReport` (H4/Q3 — currently generating wrong trade ideas) | `[OPUS/low]` | pending |
+
+### Gates
+
+- **Gate P2-A** (after P2-0): full suite green with **zero outbound sockets**; env
+  restored between tests; collection survives a file rename. This is the baseline
+  every later "suite green" claim depends on (H11).
+- **Gate P2-B** (after P2-4d): schemas regenerated twice, `required` unchanged on
+  `Opportunity`; a pre-migration 15-column row still deserializes; new fields
+  round-trip through SQLite.
+- **Gate P2-C** (after P2-7 + P2-R1): full suite green; the D4 tz test proves an
+  FX idea created 22:00 ET cannot enter a bar that opened 19:00 ET; one live
+  monitor tick with real keys (VPN off) shows the new `prices` degradation stage
+  and per-symbol timestamps; adversarial-review findings all closed.
+
+Test-first throughout: every defect row in §7/§7.1 of the spec must **fail before**
+its step and **pass after**. Hazards H1 (no baseline shape change without a
+schema marker), H8 (append defaulted fields only), H9 (don't tighten read-path
+invariants) and H12 (5c before 5e) are standing constraints.
+
 ### Changelog
 - 2026-08-29: initial plan drafted (M0 complete baseline).
 - 2026-08-29: **Build review vs on-disk M0.** Verified baseline: 16 modules under `news_agent/`, 52 tests green, flat layout (no `llm/`, `data/`, `signals/`, `contracts/`, `autonomy/`, `backtest/` yet). Findings → plan changes:
@@ -234,3 +341,12 @@ Prerequisites the M1 workstreams hard-depend on. The 2026-08-29 build review fou
   - `5ec007c` **M3** — `backtest/` (event-ordered replay + vectorbt-optional sweep) + `autonomy/` (guard hard-bounds, backtest-gated bounded-dial controller, self-scheduling) + `watchlist.py`.
   - `1d8422a` **M4** — `ui/` (PySide6 over frozen ApiState via qasync; headless-first, `state.py` 100%) + `paper/` (paper-only bracket, endpoint asserted) + CLI subcommands + `start.bat`.
   **342 tests green**, 70% coverage (safety modules 95–100%; GUI 0% by design). `vectorbt` left optional (heavy numba dep; `sweep.py` degrades gracefully). Remaining before Definition-of-Done: an actual **Qt smoke-launch** (UI never run) and any live end-to-end run with real keys.
+- 2026-09-02: **Phase 1 closed.** Live-verified W1-C signals (NVDA long / INTC short vetoed at the 0.45 floor / USDJPY FX), monitor ticks with graceful degradation, offscreen Qt self-test (8 tabs rendered, 9 controls enumerated), Sources tab added after the interface-completeness check. 342 tests green. Residuals: L1 chaos pass and 3-day soak not run (soak blocked by VPN fake-IP DNS), PyInstaller optional.
+- 2026-09-02: **v2 — Phase 2 added.** [RESTRUCTURE_MARKET_DATA.md](RESTRUCTURE_MARKET_DATA.md) (Webull-binary inspection + 2-pass adversarial adjudication: 29 confirmed defects, 21 refuted claims) adopted as the active workstream (§7). Model/effort policy regularised into the §0 category table (`[MODEL/effort]` tags); all §10 recommended defaults adopted, step 0 blocking. Companion plain-English tracker created: [DEVELOPMENT_PLAN_SIMPLE.md](DEVELOPMENT_PLAN_SIMPLE.md).
+- 2026-09-02: **Skill-gating added to §7.** Required ecc-skill invocations mapped per Phase-2 step, with a blocking suspension rule: a session that has read the prompts/plan but not invoked the required skills for its step must suspend and invoke them before any edit.
+- 2026-09-02: **P2-0 landed — suite is now hermetic (Gate P2-A closed).** `[OPUS]`, skills `ecc-ai-regression-testing` + TDD/python baselines. Changes (tests/ + root `conftest.py` only, zero production edits):
+  - **D8** no-outbound-sockets: autouse `_hermetic` fixture in `conftest.py` blocks `httpx.get`/`post`/`request` (a test needing a response monkeypatches its own fake); `test_conftest_hygiene.py::test_no_outbound_sockets` asserts the block. Fixed the one real leak — `test_signals_run.py` now drives the offline ticker gate with `validate_fn=lambda t: False` instead of the network-hitting default.
+  - **D9** env-leak: same fixture no-ops `_load_dotenv` in all four importing modules, `delenv`s the four market-data creds, clears the symbol cache on both sides of the yield, and restores `os.environ` wholesale after every test; a session-scoped `_env_leak_guard` fails the run if a watched credential's presence changed start→end. `test_env_leak_injected`/`test_env_is_restored_between_tests` prove per-test restoration.
+  - **D24** collection fragility: shared builders (`make_opp`, `make_item`, `report`, `bars`, `opp`, `CREATED`, `make_rss`) extracted to `tests/factories.py` + `tests/__init__.py`; all 11 sibling `from tests.test_*` / `import conftest` sites repointed; `test_no_sibling_test_imports` meta-test forbids the pattern (assembled needles so it doesn't match itself).
+  - **D22/D23** wiring pinned: `test_wiring.py` proves engine/feed/`run_backtest` default (no-kwarg) paths bind the real `data.*` adapters; `test_replay_run.py` proves FX `=X` routing, per-symbol bars caching, `BacktestReport` shape, and no-data tolerance — all offline.
+  - **351 passed** (was 342; +9), 9.8s, zero outbound sockets. Gate P2-A green: suite hermetic, env restored between tests, collection survives a test-file rename. Unblocks P2-1.
