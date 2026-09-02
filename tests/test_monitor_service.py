@@ -469,3 +469,16 @@ def test_legacy_float_baseline_still_restores(tmp_path):
     raw = store.state_get("monitor")["baseline"]
     assert raw["schema"] == 2
     assert raw["prices"]["NVDA"]["price"] == 100.0   # old anchor kept, not 103
+
+
+def test_alert_marks_pct_fallback_levels(tmp_path):
+    """A blind-percentage stop must be visibly different from an ATR stop in
+    the alert the operator acts on (D25)."""
+    from tests.factories import make_opp
+    clock = FakeClock(utc(2026, 9, 4, 14))
+    opp = make_opp(atr=None, levels_source="fallback_pct")
+    svc, store, sent = make_service(tmp_path, clock,
+                                    refresh=lambda: ([], [opp]))
+    asyncio.run(svc.run(max_ticks=1))
+    [alert] = [a for a in sent if a.kind == "opportunity"]
+    assert "(pct)" in alert.detail

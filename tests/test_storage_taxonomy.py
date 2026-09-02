@@ -151,3 +151,43 @@ def test_agent_state_set_get_roundtrip(store):
     assert store.state_get("cursor") == {"last_tick": "2026-09-01T00:00:00", "n": 3}
     store.state_set("cursor", {"n": 4})        # overwrite
     assert store.state_get("cursor") == {"n": 4}
+
+
+# --- P2-4: provenance persistence without breaking old rows (D5/D10) ---------
+
+_V1_INSERT = ("INSERT INTO opportunities (id, created_at, asset, symbol, "
+              "direction, entry_ref, stop, target, atr, score, thesis, "
+              "news_ids, firewall, preset, option_hint) "
+              "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+
+
+def test_old_row_still_deserializes(tmp_path):
+    """A pre-migration 15-column row loads with the new defaults (D5)."""
+    with RecordStore(tmp_path / "old.db") as store:
+        store.conn.execute(_V1_INSERT, (
+            "old1", "2026-08-01T00:00:00+00:00", "equity", "NVDA", "long",
+            100.0, 97.0, 105.0, 2.0, 0.6, "t", "[]", "pass", "normal", "null"))
+        store.conn.commit()
+        [o] = store.recent_opportunities()
+    assert o.entry_level == "unknown"
+    assert o.entry_source == "" and o.levels_source == ""
+    assert o.firewall_codes == ()
+    assert o.created_at == "2026-08-01T00:00:00+00:00"   # D10: not discarded
+
+
+def test_new_fields_round_trip(tmp_path):
+    """Provenance written is provenance read — no silent column drop (D5)."""
+    from tests.factories import make_opp
+    saved = make_opp(firewall="clamped:STOP_CLAMPED",
+                     firewall_codes=("STOP_CLAMPED",),
+                     entry_as_of="2026-09-02T13:59:58+00:00",
+                     entry_level="tick", entry_source="finnhub",
+                     levels_source="fallback_pct")
+    with RecordStore(tmp_path / "new.db") as store:
+        store.save_opportunities([saved])
+        [o] = store.recent_opportunities()
+    assert o.entry_source == "finnhub" and o.entry_level == "tick"
+    assert o.entry_as_of == "2026-09-02T13:59:58+00:00"
+    assert o.levels_source == "fallback_pct"
+    assert o.firewall_codes == ("STOP_CLAMPED",)
+    assert o.created_at                                   # storage stamped it

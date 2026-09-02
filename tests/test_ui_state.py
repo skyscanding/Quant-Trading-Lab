@@ -80,3 +80,17 @@ def test_model_registry_rows_no_secrets(tmp_config):
 def test_cost_ledger_rows(tmp_path):
     rows, total = ui_state.cost_ledger_rows(tmp_path / "ledger.db")
     assert rows == [] and total == 0.0
+
+
+# --- P2-4: created_at surfaced, panel not silently empty (D5/D10) ------------
+
+def test_opportunities_panel_not_silently_empty(store):
+    store.save_opportunities([make_opp()])
+    snap = ui_state.build_api_state(store, now_fn=now_fn)
+    assert snap.opportunities                    # guards _safe masking a break
+
+
+def test_opportunity_carries_created_at(store):
+    store.save_opportunities([make_opp()])
+    snap = ui_state.build_api_state(store, now_fn=now_fn)
+    assert snap.opportunities[0].get("created_at")        # D10: stamp survives

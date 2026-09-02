@@ -194,3 +194,25 @@ def test_nothing_else_constructs_opportunity():
         if pattern.search(path.read_text(encoding="utf-8")):
             offenders.append(str(path))
     assert not offenders, f"Opportunity constructed outside firewall: {offenders}"
+
+
+# --- P2-4: codes + provenance reach the record (D18/D25) ---------------------
+
+def test_codes_reach_the_record(fw):
+    d = fw.vet(make_candidate(stop=82.0, target=190.0))   # 18% stop -> clamp
+    assert d.opportunity is not None
+    assert d.codes                                        # something clamped
+    assert d.opportunity.firewall_codes == d.codes        # copied, not dropped
+
+
+def test_levels_source_survives_vet(fw):
+    d = fw.vet(make_candidate(levels_source="fallback_pct"))
+    assert d.opportunity.levels_source == "fallback_pct"
+
+
+def test_entry_provenance_survives_vet(fw):
+    d = fw.vet(make_candidate(entry_as_of="2026-09-02T14:00:00+00:00",
+                              entry_level="close", entry_source="alpaca"))
+    o = d.opportunity
+    assert (o.entry_as_of, o.entry_level, o.entry_source) == \
+        ("2026-09-02T14:00:00+00:00", "close", "alpaca")

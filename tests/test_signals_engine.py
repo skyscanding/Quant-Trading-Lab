@@ -257,3 +257,45 @@ def test_classification_invariants_random_cases():
                 den += w
             net = num / den
             assert (net > 0) if o.direction == "long" else (net < 0)
+
+
+# --- P2-4: entry provenance threads Quote -> Candidate -> record (D12 prep) --
+
+def _prov_items():
+    from news_agent.contracts.schemas import NewsItem
+
+    def mk(u, s):
+        return NewsItem(title=u, url=u, vendor="v", section="Markets",
+                        published=None, age_hours=0.5, score=8.0,
+                        sentiment=s, direction="long",
+                        tickers=("NVDA",), asset_class="equity")
+
+    return [mk("https://x/p1", 0.9), mk("https://x/p2", 0.9)]
+
+
+def test_engine_threads_quote_provenance():
+    from news_agent.contracts.schemas import Quote
+    from news_agent.signals import engine
+    q = Quote(symbol="NVDA", asset="equity", status="ok", level="tick",
+              observed_at="2026-09-02T14:00:00+00:00", price=100.0,
+              as_of="2026-09-02T13:59:58+00:00", delay_minutes=0,
+              source="finnhub")
+    result = engine.build_opportunities(
+        _prov_items(), quote_fn=lambda s: q, bars_fn=lambda s: None,
+        fx_fn=lambda s: None, atr_fn=lambda b: None)
+    [opp] = result.opportunities
+    assert opp.entry_ref == 100.0
+    assert opp.entry_level == "tick" and opp.entry_source == "finnhub"
+    assert opp.entry_as_of == "2026-09-02T13:59:58+00:00"
+    assert opp.levels_source == "fallback_pct"    # atr None -> pct fallback
+
+
+def test_engine_accepts_bare_float_quotes():
+    """Injected float stubs (every existing test) still work — provenance
+    just reads unknown."""
+    from news_agent.signals import engine
+    result = engine.build_opportunities(
+        _prov_items(), quote_fn=lambda s: 100.0, bars_fn=lambda s: None,
+        fx_fn=lambda s: None, atr_fn=lambda b: None)
+    [opp] = result.opportunities
+    assert opp.entry_level == "unknown" and opp.entry_source == ""

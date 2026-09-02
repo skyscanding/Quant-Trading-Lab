@@ -208,3 +208,47 @@ def test_optional_enum_export_allows_null():
 def test_pep604_union_exports_type():
     # PEP-604 X | None must export like typing.Optional, not silently drop to {} (D21).
     assert sc._json_type(str | None) == {"type": ["string", "null"]}
+
+
+# --- P2-4: firewall verdict vocabulary + provenance fields (D5/D10/D18) ------
+
+def _opp_kwargs(**over):
+    base = dict(id="x1", asset="equity", symbol="NVDA", direction="long",
+                entry_ref=100.0, stop=97.0, target=105.0, atr=2.0, score=0.6,
+                thesis="t", news_ids=("u",), firewall="pass", preset="normal")
+    base.update(over)
+    return base
+
+
+def test_firewall_verdict_vocabulary():
+    sc.Opportunity(**_opp_kwargs(firewall="pass"))
+    sc.Opportunity(**_opp_kwargs(firewall="clamped:STOP_CLAMPED+RR_CLAMPED"))
+    with pytest.raises(ValueError):
+        sc.Opportunity(**_opp_kwargs(firewall="veto:BAD_PRICE"))   # unreachable
+
+
+def test_firewall_codes_and_provenance_round_trip():
+    o = sc.Opportunity(**_opp_kwargs(
+        firewall="clamped:STOP_CLAMPED", firewall_codes=("STOP_CLAMPED",),
+        entry_as_of="2026-09-02T14:00:00+00:00", entry_level="tick",
+        entry_source="finnhub", levels_source="fallback_pct",
+        created_at="2026-09-02T14:00:01+00:00"))
+    o2 = sc.Opportunity.from_dict(o.to_dict())
+    assert o2 == o
+    assert o2.firewall_codes == ("STOP_CLAMPED",)
+
+
+def test_new_opportunity_fields_are_optional_with_safe_defaults():
+    o = sc.Opportunity(**_opp_kwargs())
+    assert o.entry_level == "unknown" and o.entry_source == ""
+    assert o.levels_source == "" and o.firewall_codes == ()
+    assert o.created_at is None
+    # additive change: nothing new may become required (old rows must load)
+    req = set(sc.export_all()["Opportunity"].get("required", []))
+    assert req.isdisjoint({"entry_as_of", "entry_level", "entry_source",
+                           "levels_source", "firewall_codes", "created_at"})
+
+
+def test_bad_entry_level_rejected():
+    with pytest.raises(ValueError):
+        sc.Opportunity(**_opp_kwargs(entry_level="stale"))
