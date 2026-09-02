@@ -8,8 +8,12 @@ the legacy ``news_YYYY-MM-DD.json`` shape so Trading_agent keeps working.
 from __future__ import annotations
 
 import dataclasses
+import logging
+import types
 from dataclasses import dataclass, field, fields
 from typing import Optional, Union, get_args, get_origin, get_type_hints
+
+log = logging.getLogger("news_agent.contracts.schemas")
 
 # --- Enum vocabularies (single source of truth) ------------------------------
 ASSET_CLASSES = ("equity", "etf", "fx", "option")
@@ -18,6 +22,10 @@ CHANNELS = ("direct", "supplier", "customer", "competitor", "macro", "regulatory
 PRESETS = ("conservative", "normal", "aggressive")
 IMPORTANCE = ("low", "medium", "high")
 MACRO_KINDS = ("scheduled", "surprise")
+# Market-data provenance (P2-1). `level` is the KIND of observation only;
+# staleness is delay_minutes + as_of, and coverage is carried by `source`.
+DATA_LEVELS = ("tick", "close", "unknown")
+QUOTE_STATUS = ("ok", "no_provider", "not_found", "provider_error")
 
 # field name -> allowed enum values (used by validation + schema export)
 _ENUM_FIELDS: dict[str, tuple[str, ...]] = {
@@ -28,6 +36,8 @@ _ENUM_FIELDS: dict[str, tuple[str, ...]] = {
     "aggressiveness_preset": PRESETS,
     "importance": IMPORTANCE,
     "kind": MACRO_KINDS,
+    "level": DATA_LEVELS,
+    "status": QUOTE_STATUS,
 }
 
 _NONE = type(None)
@@ -191,9 +201,76 @@ class ApiState(_Contract):
     macro: tuple[dict, ...] = ()
 
 
+# --- Quote (market-data provenance, P2-1) ------------------------------------
+@dataclass(frozen=True)
+class Quote(_Contract):
+    """One price observation, with its provenance.
+
+    ``price`` is present iff ``status == "ok"`` — a caller can therefore branch
+    on the CAUSE of a miss instead of a bare ``None``.
+
+    Three INDEPENDENT axes, never collapsed into one enum (section 4.2):
+      * WHAT KIND of observation  -> ``level``        ("tick" | "close")
+      * HOW STALE                 -> ``delay_minutes`` (declared) and
+                                     ``as_of`` vs ``observed_at`` (measured)
+      * WHO/WHAT COVERAGE         -> ``source``
+    ``observed_at`` is when we fetched; ``as_of`` is the venue/bar timestamp
+    the provider reported (or ``None`` when it supplied none).
+    """
+    symbol: str
+    asset: str                      # equity | etf | fx | option
+    status: str                     # ok | no_provider | not_found | provider_error
+    level: str                      # tick | close | unknown  -- KIND only
+    observed_at: str                # ISO8601 UTC — our fetch time
+    price: Optional[float] = None   # present iff status == "ok"
+    as_of: Optional[str] = None     # ISO8601 UTC — venue/bar time, if reported
+    delay_minutes: Optional[int] = None   # provider-DECLARED delay; None = undeclared
+    source: str = ""                # "finnhub" | "alpaca" | "yfinance" | ""
+    detail: str = ""                # short human note, e.g. "HTTP 429"
+
+    def __post_init__(self) -> None:
+        _require(self.asset, ASSET_CLASSES, "asset")
+        _require(self.status, QUOTE_STATUS, "status")
+        _require(self.level, DATA_LEVELS, "level")
+        if self.status == "ok":
+            if not isinstance(self.price, (int, float)) or not (self.price > 0):
+                raise ValueError("status 'ok' requires a positive price")
+        elif self.price is not None:
+            raise ValueError("price must be None unless status == 'ok'")
+        if self.delay_minutes is not None:
+            if not isinstance(self.delay_minutes, int) or self.delay_minutes < 0:
+                raise ValueError("delay_minutes must be None or a non-negative int")
+
+    @property
+    def definitive(self) -> bool:
+        """True when the answer is about the SYMBOL, not about our plumbing.
+
+        Only definitive answers may be memoized by ``validate_symbol`` — a 429
+        or a missing key must never blacklist a real ticker (D1).
+        """
+        return self.status in ("ok", "not_found")
+
+    def age_seconds(self, now_iso: Optional[str] = None) -> Optional[float]:
+        """MEASURED age of ``as_of``, or ``None`` when no venue time exists.
+
+        Defaults to measuring against ``observed_at`` — the age the provider
+        actually served us — so the local clock never enters the comparison.
+        Pass ``now_iso`` only to age a stored Quote.
+
+        Independent of ``delay_minutes``, which is what the provider CLAIMS.
+        """
+        if not self.as_of:
+            return None
+        from datetime import datetime
+        a = datetime.fromisoformat(self.as_of.replace("Z", "+00:00"))
+        n = datetime.fromisoformat((now_iso or self.observed_at).replace("Z", "+00:00"))
+        return (n - a).total_seconds()
+
+
 # --- JSON-Schema export ------------------------------------------------------
 _REGISTRY = {c.__name__: c for c in
-             (NewsItem, Opportunity, MacroEvent, Directive, BacktestReport, ApiState)}
+             (NewsItem, Opportunity, MacroEvent, Directive, BacktestReport,
+              ApiState, Quote)}
 
 
 def _json_type(hint) -> dict:
@@ -206,7 +283,7 @@ def _json_type(hint) -> dict:
     if hint in (float,):
         return {"type": "number"}
     origin = get_origin(hint)
-    if origin is Union:
+    if origin is Union or origin is types.UnionType:      # typing.Optional AND X | None (D21)
         non_none = [a for a in get_args(hint) if a is not _NONE]
         sub = _json_type(non_none[0]) if non_none else {}
         t = sub.get("type")
@@ -217,6 +294,7 @@ def _json_type(hint) -> dict:
         return {"type": "array"}
     if hint is dict or origin is dict:
         return {"type": "object"}
+    log.warning("json_schema: no JSON type mapping for %r; emitting {}", hint)  # D21
     return {}
 
 
@@ -228,7 +306,11 @@ def json_schema(cls) -> dict:
     for f in fields(cls):
         prop = _json_type(hints.get(f.name))
         if f.name in _ENUM_FIELDS:
-            prop = {**prop, "enum": list(_ENUM_FIELDS[f.name])}
+            values = list(_ENUM_FIELDS[f.name])
+            t = prop.get("type")
+            if isinstance(t, list) and "null" in t:   # nullable enum admits None (D20)
+                values = values + [None]
+            prop = {**prop, "enum": values}
         props[f.name] = prop
         if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
             required.append(f.name)

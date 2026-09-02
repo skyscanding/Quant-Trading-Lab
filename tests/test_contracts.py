@@ -142,3 +142,69 @@ def test_all_schemas_exportable():
     exported = sc.export_all()
     assert {"NewsItem", "Opportunity", "MacroEvent", "Directive",
             "BacktestReport", "ApiState"} <= set(exported)
+
+
+# --- Quote (P2-1) ------------------------------------------------------------
+def _quote(**over):
+    kw = dict(symbol="NVDA", asset="equity", status="ok", level="tick",
+              observed_at="2026-09-02T14:00:00+00:00", price=100.0,
+              as_of="2026-09-02T13:59:55+00:00", delay_minutes=0,
+              source="finnhub")
+    kw.update(over)
+    return sc.Quote(**kw)
+
+
+def test_quote_price_iff_ok():
+    # ok requires a positive price; a missing price under ok is incoherent.
+    with pytest.raises(ValueError):
+        _quote(status="ok", price=None)
+    # a price under any non-ok status is incoherent (a miss must be a bare cause).
+    with pytest.raises(ValueError):
+        _quote(status="provider_error", price=1.0, source="finnhub")
+    # a valid ok quote round-trips through the JSON contract.
+    q = _quote()
+    assert sc.Quote.from_dict(q.to_dict()) == q
+
+
+def test_quote_enum_export():
+    props = sc.export_all()["Quote"]["properties"]
+    assert props["level"]["enum"] == list(sc.DATA_LEVELS)
+    assert props["status"]["enum"] == list(sc.QUOTE_STATUS)
+    # Optional[float] must export a real type, not {} (proves the exporter wiring).
+    assert props["price"]["type"] == ["number", "null"]
+
+
+def test_quote_axes_are_independent():
+    # kind and staleness are separable: a fresh close and a delayed tick both hold.
+    _quote(level="close", delay_minutes=0)
+    _quote(level="tick", delay_minutes=15)
+    # a negative declared delay is nonsense.
+    with pytest.raises(ValueError):
+        _quote(delay_minutes=-1)
+
+
+def test_age_seconds_defaults_to_observed_at():
+    q = _quote(observed_at="2026-09-02T14:00:00+00:00",
+               as_of="2026-09-02T13:55:00+00:00")
+    assert q.age_seconds() == 300.0            # no now arg, no local-clock read
+    assert _quote(as_of=None).age_seconds() is None
+
+
+def test_quote_definitive_only_for_symbol_answers():
+    assert _quote(status="ok").definitive is True
+    assert _quote(status="not_found", price=None).definitive is True
+    assert _quote(status="provider_error", price=None).definitive is False
+    assert _quote(status="no_provider", price=None).definitive is False
+
+
+# --- exporter fixes (D20, D21) -----------------------------------------------
+def test_optional_enum_export_allows_null():
+    # A nullable enum field must carry None among its allowed values (D20).
+    assert None in sc.export_all()["NewsItem"]["properties"]["direction"]["enum"]
+    # A required enum field must NOT gain a spurious null.
+    assert None not in sc.export_all()["Opportunity"]["properties"]["direction"]["enum"]
+
+
+def test_pep604_union_exports_type():
+    # PEP-604 X | None must export like typing.Optional, not silently drop to {} (D21).
+    assert sc._json_type(str | None) == {"type": ["string", "null"]}
