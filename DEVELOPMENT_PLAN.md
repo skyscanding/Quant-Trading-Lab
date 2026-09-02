@@ -292,7 +292,7 @@ global CLAUDE.md rule).
 | **P2-0** | Hermetic test suite: env snapshot/restore autouse fixture, no-outbound-sockets meta-test, `tests/factories.py` extraction, wiring + `run_backtest` tests (D8, D9, D22, D23, D24) — **tests/ only, blocks all later steps** | `[OPUS/med]` | **done ✅** |
 | **P2-1** | `Quote` contract + `DATA_LEVELS`/`QUOTE_STATUS` vocabularies; exporter fixes: null-aware enums, PEP-604 unions (D20, D21); regenerate schemas | `[OPUS/med]` | **done ✅** |
 | **P2-2** | Producers return `Quote` with status causes + three axes populated; `get_quote`/`get_fx_rate` keep float shims (D2, D3) | `[FABLE/med]` | **done ✅** (pulled forward w/ P2-1 for TDD) |
-| **P2-3** | Definitive-only symbol cache + TTL + `save_key` cache clear (D1); price-stage `_bump` (D2); snapshot budget + `wait_for` tick bound (D16); per-symbol timestamps + snapshot-valued baseline (D28) | `[FABLE/high]` | pending |
+| **P2-3** | Definitive-only symbol cache + TTL + `save_key` cache clear (D1); price-stage `_bump` (D2); snapshot budget + `wait_for` tick bound (D16); per-symbol timestamps + snapshot-valued baseline (D28) | `[FABLE/high]` | **done ✅** (`a1c7ad5` RED, `a19d5f0` GREEN; evidence: docs/testing/p2-3.tdd.md) |
 | **P2-4** | Persist provenance on `Opportunity` (defaulted fields + idempotent ALTER), `created_at` surfaced, `FIREWALL_VERDICTS` + `firewall_codes`, `levels_source` stored **and rendered** (D5, D10, D18, D25) | `[FABLE/high]` | pending |
 | **P2-4b** | `news_enrichment` table + save/lookup, wired from signals run + monitor (D11) | `[OPUS/med]` | pending |
 | **P2-4c** | `weight_source`/`evidence_weight` on `NewsItem`; engine uses LLM weights only; fix zero-score inversion (D17) | `[FABLE/high]` | pending |

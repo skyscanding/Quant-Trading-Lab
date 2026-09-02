@@ -89,10 +89,10 @@ Phase 2 (the repair program — runs in this order, each step re-verified):
 
 | # | Step | In plain terms | Who | Status |
 |---|---|---|---|---|
-| 1 | P2-0 | Seal the tests off from the internet so "all green" is trustworthy | Opus | ☐ Not started |
-| 2 | P2-1 | Define the price "passport" (the new Quote record) | Opus | ☐ Not started |
-| 3 | P2-2 | Make every price fetch fill in the passport | Fable | ☐ Not started |
-| 4 | P2-3 | Stop permanent blacklisting; make a dead price feed raise an alarm instead of silence; cap how long one check can stall the loop | Fable | ☐ Not started |
+| 1 | P2-0 | Seal the tests off from the internet so "all green" is trustworthy | Opus | ✅ Done (2026-09-02) |
+| 2 | P2-1 | Define the price "passport" (the new Quote record) | Opus | ✅ Done (2026-09-02) |
+| 3 | P2-2 | Make every price fetch fill in the passport | Fable | ✅ Done (2026-09-02) |
+| 4 | P2-3 | Stop permanent blacklisting; make a dead price feed raise an alarm instead of silence; cap how long one check can stall the loop | Fable | ✅ Done (2026-09-02) |
 | 5 | P2-4 | Save the passport with each idea (old saved ideas must still open); show *when* each idea was created in the app | Fable | ☐ Not started |
 | 6 | P2-4b | Keep the news analysis that justified each idea, so "why?" is answerable after a restart | Opus | ☐ Not started |
 | 7 | P2-4c | Stop a relevance score from doubling as evidence strength (it could mint a wrong short) | Fable | ☐ Not started |
