@@ -15,14 +15,17 @@ exception to the caller.
 from __future__ import annotations
 
 from .daily import compute_atr, get_daily_bars
-from .fx import get_fx_rate
-from .quotes import clear_symbol_cache, get_quote, validate_symbol
+from .fx import get_fx_quote, get_fx_rate
+from .quotes import (clear_symbol_cache, get_quote, get_quote_result,
+                     validate_symbol)
 
 __all__ = [
     "get_daily_bars",
     "compute_atr",
     "get_quote",
+    "get_quote_result",
     "validate_symbol",
     "clear_symbol_cache",
     "get_fx_rate",
+    "get_fx_quote",
 ]

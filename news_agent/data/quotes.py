@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime, timezone
 
 import httpx
 
 from ..config import _load_dotenv
+from ..contracts.schemas import Quote
+from ..models import utcnow
 
 log = logging.getLogger("news_agent.data.quotes")
 
@@ -40,35 +43,64 @@ def _env(name: str, *fallbacks: str) -> str:
     return ""
 
 
-def _finnhub_quote(symbol: str) -> float | None:
-    """Current price from Finnhub /quote; None without a key or on any miss.
+def _unix_to_iso(t) -> str | None:
+    """UNIX epoch seconds -> ISO8601 UTC, or None when absent/unparseable."""
+    try:
+        if not t:
+            return None
+        return datetime.fromtimestamp(int(t), tz=timezone.utc).isoformat()
+    except Exception:       # noqa: BLE001  (a bad timestamp is just "no as_of")
+        return None
 
-    Finnhub answers ``c=0`` for symbols it does not know — treated as a miss.
+
+def _no_provider(symbol: str) -> Quote:
+    return Quote(symbol=symbol, asset="equity", status="no_provider",
+                 level="unknown", observed_at=utcnow().isoformat(), source="")
+
+
+def _finnhub_quote(symbol: str) -> Quote:
+    """Finnhub /quote as a :class:`Quote` carrying the CAUSE of any miss.
+
+    ``no_provider`` without a key, ``provider_error`` on HTTP/exception,
+    ``not_found`` on Finnhub's ``c=0`` sentinel, else ``ok`` (tick, delay 0).
     """
+    now = utcnow().isoformat()
     token = _env("FINNHUB_API_KEY")
     if not token:
-        return None
+        return _no_provider(symbol)
     try:
         resp = httpx.get(f"{FINNHUB_BASE}/quote",
                          params={"symbol": symbol, "token": token},
                          timeout=_TIMEOUT)
         if resp.status_code != 200:
             log.warning("finnhub quote %s: HTTP %s", symbol, resp.status_code)
-            return None
-        price = float(resp.json().get("c") or 0.0)
-        return price if price > 0 else None
+            return Quote(symbol=symbol, asset="equity", status="provider_error",
+                         level="unknown", observed_at=now, source="finnhub",
+                         detail=f"HTTP {resp.status_code}")
+        data = resp.json()
+        price = float(data.get("c") or 0.0)
+        if price <= 0:                      # Finnhub's "unknown symbol" sentinel
+            return Quote(symbol=symbol, asset="equity", status="not_found",
+                         level="unknown", observed_at=now, source="finnhub")
+        return Quote(symbol=symbol, asset="equity", status="ok", level="tick",
+                     observed_at=now, price=price, as_of=_unix_to_iso(data.get("t")),
+                     delay_minutes=0, source="finnhub")
     except Exception as exc:  # noqa: BLE001  (fail-open by contract)
         log.warning("finnhub quote failed for %s: %s", symbol, exc)
-        return None
+        return Quote(symbol=symbol, asset="equity", status="provider_error",
+                     level="unknown", observed_at=now, source="finnhub",
+                     detail=str(exc)[:80])
 
 
-def _alpaca_quote(symbol: str) -> float | None:
-    """Latest trade (falling back to today's daily-bar close) from the Alpaca
-    snapshot endpoint; None without keys or on any miss."""
+def _alpaca_quote(symbol: str) -> Quote:
+    """Alpaca snapshot as a :class:`Quote`. Latest trade is a ``tick``; the
+    daily-bar close fallback is labelled ``close``. Same cause taxonomy as
+    :func:`_finnhub_quote`."""
+    now = utcnow().isoformat()
     key = _env("ALPACA_API_KEY")
     secret = _env("ALPACA_SECRET_KEY", "ALPACA_API_SECRET")
     if not key or not secret:
-        return None
+        return _no_provider(symbol)
     try:
         resp = httpx.get(f"{ALPACA_DATA_URL}/stocks/{symbol}/snapshot",
                          headers={"APCA-API-KEY-ID": key,
@@ -76,31 +108,61 @@ def _alpaca_quote(symbol: str) -> float | None:
                          timeout=_TIMEOUT)
         if resp.status_code != 200:
             log.warning("alpaca snapshot %s: HTTP %s", symbol, resp.status_code)
-            return None
+            return Quote(symbol=symbol, asset="equity", status="provider_error",
+                         level="unknown", observed_at=now, source="alpaca",
+                         detail=f"HTTP {resp.status_code}")
         payload = resp.json()
-        price = (payload.get("latestTrade") or {}).get("p")
+        trade = payload.get("latestTrade") or {}
+        price, level, as_of = trade.get("p"), "tick", trade.get("t")
         if price is None:
-            price = (payload.get("dailyBar") or {}).get("c")
-        return float(price) if price and float(price) > 0 else None
+            bar = payload.get("dailyBar") or {}
+            price, level, as_of = bar.get("c"), "close", bar.get("t")
+        if price is None or float(price) <= 0:
+            return Quote(symbol=symbol, asset="equity", status="not_found",
+                         level="unknown", observed_at=now, source="alpaca")
+        return Quote(symbol=symbol, asset="equity", status="ok", level=level,
+                     observed_at=now, price=float(price), as_of=as_of,
+                     delay_minutes=0, source="alpaca")
     except Exception as exc:  # noqa: BLE001  (fail-open by contract)
         log.warning("alpaca snapshot failed for %s: %s", symbol, exc)
-        return None
+        return Quote(symbol=symbol, asset="equity", status="provider_error",
+                     level="unknown", observed_at=now, source="alpaca",
+                     detail=str(exc)[:80])
+
+
+def get_quote_result(symbol: str) -> Quote:
+    """Best available :class:`Quote` for one equity/ETF symbol, with provenance.
+
+    Tries Finnhub then Alpaca. A definitive ``not_found`` from either provider
+    outranks a ``provider_error`` (a real ticker must never be blacklisted by a
+    429 or a missing key); all-``no_provider`` stays ``no_provider``.
+    """
+    sym = (symbol or "").strip().upper()
+    if not sym:
+        return Quote(symbol="", asset="equity", status="not_found",
+                     level="unknown", observed_at=utcnow().isoformat())
+    q1 = _finnhub_quote(sym)
+    if q1.status == "ok":
+        return q1
+    q2 = _alpaca_quote(sym)
+    if q2.status == "ok":
+        return q2
+    for candidate in (q1, q2):          # definitive answer beats a plumbing error
+        if candidate.status == "not_found":
+            return candidate
+    for candidate in (q1, q2):
+        if candidate.status == "provider_error":
+            return candidate
+    return q1                           # both no_provider
 
 
 def get_quote(symbol: str) -> float | None:
     """Last/close price for one US equity/ETF symbol, or ``None`` (fail-open).
 
-    Tries Finnhub, then Alpaca; each provider is skipped when its keys are
-    absent, so with no keys configured this is a no-network no-op returning
-    ``None``. Never raises.
+    Thin float shim over :func:`get_quote_result` — ``price`` is populated only
+    when ``status == "ok"``, so a miss (any cause) reads as ``None``.
     """
-    sym = (symbol or "").strip().upper()
-    if not sym:
-        return None
-    price = _finnhub_quote(sym)
-    if price is None:
-        price = _alpaca_quote(sym)
-    return price
+    return get_quote_result(symbol).price
 
 
 def validate_symbol(symbol: str) -> bool:

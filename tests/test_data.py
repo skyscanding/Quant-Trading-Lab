@@ -328,6 +328,97 @@ def test_data_package_reexports_public_api():
     assert data.get_quote is quotes.get_quote
     assert data.validate_symbol is quotes.validate_symbol
     assert data.get_fx_rate is fx.get_fx_rate
+    assert data.get_quote_result is quotes.get_quote_result
+    assert data.get_fx_quote is fx.get_fx_quote
+
+
+# ---------------------------------------------------------------------------
+# get_quote_result — Quote with a cause, three axes (P2-2, D2)
+# ---------------------------------------------------------------------------
+
+def test_quote_result_distinguishes_causes(monkeypatch):
+    # 1. no keys -> no_provider, and no network is touched.
+    calls = _fake_httpx(monkeypatch, [])
+    q = quotes.get_quote_result("AAPL")
+    assert q.status == "no_provider" and q.price is None and q.source == ""
+    assert calls == []
+
+    # 2. Finnhub HTTP 429 -> provider_error (carries the code; not definitive).
+    monkeypatch.setenv("FINNHUB_API_KEY", "fh")
+    _fake_httpx(monkeypatch, [_FakeResp(status_code=429)])
+    q = quotes.get_quote_result("AAPL")
+    assert q.status == "provider_error" and q.source == "finnhub"
+    assert q.detail == "HTTP 429" and q.definitive is False
+
+    # 3. Finnhub c=0 -> not_found (a definitive answer about the symbol).
+    _fake_httpx(monkeypatch, [_FakeResp(payload={"c": 0})])
+    q = quotes.get_quote_result("ZZZZXQ")
+    assert q.status == "not_found" and q.price is None and q.definitive is True
+
+    # 4. Finnhub good payload -> ok, tick, delay 0, venue time carried into as_of.
+    _fake_httpx(monkeypatch, [_FakeResp(payload={"c": 123.5, "t": 1_756_800_000})])
+    q = quotes.get_quote_result("AAPL")
+    assert q.status == "ok" and q.price == pytest.approx(123.5)
+    assert q.source == "finnhub" and q.level == "tick" and q.delay_minutes == 0
+    assert q.as_of == "2025-09-02T08:00:00+00:00"        # UNIX t -> ISO UTC
+
+
+def test_quote_result_not_found_outranks_provider_error(monkeypatch):
+    # A definitive not_found from Alpaca must outrank a Finnhub plumbing error.
+    monkeypatch.setenv("FINNHUB_API_KEY", "fh")
+    monkeypatch.setenv("ALPACA_API_KEY", "ak")
+    monkeypatch.setenv("ALPACA_SECRET_KEY", "as")
+    _fake_httpx(monkeypatch, [
+        _FakeResp(status_code=429),                            # finnhub -> provider_error
+        _FakeResp(payload={"latestTrade": {}, "dailyBar": {}}),  # alpaca -> not_found
+    ])
+    q = quotes.get_quote_result("ZZZZXQ")
+    assert q.status == "not_found"
+
+
+def test_get_quote_shim_returns_price_only(monkeypatch):
+    monkeypatch.setenv("FINNHUB_API_KEY", "fh")
+    _fake_httpx(monkeypatch, [_FakeResp(payload={"c": 55.5, "t": 1_756_800_000})])
+    assert quotes.get_quote("aapl") == pytest.approx(55.5)
+
+
+# ---------------------------------------------------------------------------
+# get_fx_quote — venue bar date, close level, measured staleness (P2-2, D3)
+# ---------------------------------------------------------------------------
+
+def test_get_fx_quote_carries_bar_date(monkeypatch, caplog):
+    from datetime import timedelta
+    from news_agent.models import utcnow
+
+    now = utcnow()                                 # tz-aware datetime
+    last = now - timedelta(days=5)                 # 5 days > MAX_STALE_DAYS -> warns
+    idx = pd.DatetimeIndex([last - timedelta(days=2), last - timedelta(days=1), last])
+    frame = pd.DataFrame({"Open": [1.10] * 3, "High": [1.11] * 3, "Low": [1.09] * 3,
+                          "Close": [1.100, 1.105, 1.108], "Volume": [0, 0, 0]}, index=idx)
+    symbols = _fake_yf(monkeypatch, fx, _FakeTicker(frame=frame))
+
+    with caplog.at_level("WARNING"):
+        q = fx.get_fx_quote("EURUSD")
+
+    assert symbols == ["EURUSD=X"]
+    assert q is not None and q.status == "ok"
+    assert q.level == "close" and q.delay_minutes is None and q.source == "yfinance"
+    assert q.as_of == idx[-1].isoformat()          # venue bar date, not our fetch time
+    assert q.price == pytest.approx(1.108)
+    assert any("stale" in r.message.lower() for r in caplog.records)
+
+
+def test_get_fx_quote_invalid_pair_returns_none(monkeypatch):
+    symbols = _fake_yf(monkeypatch, fx, _FakeTicker(frame=fx_frame()))
+    assert fx.get_fx_quote("EUR") is None
+    assert fx.get_fx_quote("NOT A PAIR") is None
+    assert symbols == []
+
+
+def test_get_fx_rate_shim_returns_float(monkeypatch):
+    symbols = _fake_yf(monkeypatch, fx, _FakeTicker(frame=fx_frame(1.2345)))
+    assert fx.get_fx_rate("EURUSD") == pytest.approx(1.2345)
+    assert symbols == ["EURUSD=X"]
 
 
 def test_config_exposes_market_data_keys(monkeypatch):
