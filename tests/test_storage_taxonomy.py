@@ -37,10 +37,13 @@ def test_migration_is_idempotent_on_existing_db(tmp_path):
 # --- opportunities -----------------------------------------------------------
 
 def test_opportunity_round_trip(store):
+    import dataclasses
     opp = make_opp()
     assert store.save_opportunities([opp]) == 1
     [restored] = store.recent_opportunities()
-    assert restored == opp                     # exact contract round-trip
+    # exact contract round-trip, modulo the created_at stamp storage adds (D10)
+    assert restored.created_at
+    assert dataclasses.replace(restored, created_at=None) == opp
 
 
 def test_opportunity_upsert_by_id(store):

@@ -47,9 +47,10 @@ def cmd_run(args: argparse.Namespace) -> None:
         for o in result.signals.opportunities:
             hint = (f"  [{o.option_hint['class']} {o.option_hint['expiry_bucket']}"
                     f" {o.option_hint['moneyness']}]" if o.option_hint else "")
+            pct = " (pct)" if o.levels_source == "fallback_pct" else ""
             print(f"  {o.direction.upper():5} {o.symbol:8} entry {o.entry_ref:.4g} "
                   f"stop {o.stop:.4g} target {o.target:.4g} "
-                  f"score {o.score:.2f} [{o.firewall}]{hint}")
+                  f"score {o.score:.2f} [{o.firewall}]{pct}{hint}")
         if result.signals_path:
             print(f"         -> {result.signals_path}")
     print(f"db:      {cfg.db_path}")

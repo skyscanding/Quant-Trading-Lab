@@ -16,10 +16,12 @@ from tests.factories import make_item, make_opp
 
 
 def test_engine_defaults_bind_real_adapters(monkeypatch):
+    # P2-4: the engine's defaults are the Quote-returning producers
+    # (get_quote_result / get_fx_quote), so entry provenance can flow.
     seen = {}
-    monkeypatch.setattr(quotes, "get_quote",
+    monkeypatch.setattr(quotes, "get_quote_result",
                         lambda s: seen.__setitem__("quote", s) or 100.0)
-    monkeypatch.setattr(fx, "get_fx_rate",
+    monkeypatch.setattr(fx, "get_fx_quote",
                         lambda s: seen.__setitem__("fx", s) or 1.1)
     monkeypatch.setattr(daily, "get_daily_bars",
                         lambda s: seen.setdefault("bars", []).append(s) or object())

@@ -121,10 +121,25 @@ def _resolve_asset(symbol: str, group: list[NewsItem]) -> str:
     return "equity"
 
 
+def _entry_of(quote) -> tuple[float | None, str | None, str, str]:
+    """Normalize one producer result to (price, as_of, level, source).
+
+    A :class:`~..contracts.schemas.Quote` yields its provenance; a bare
+    float (legacy shims, every injected test stub) yields unknown
+    provenance; ``None`` and a non-ok Quote both read as "no price".
+    """
+    if quote is None:
+        return None, None, "unknown", ""
+    if hasattr(quote, "status"):        # Quote — price is None unless ok
+        return (quote.price, quote.as_of,
+                quote.level or "unknown", quote.source or "")
+    return float(quote), None, "unknown", ""
+
+
 def build_opportunities(items: list[NewsItem], *, preset: str = "normal",
-                        quote_fn: Callable[[str], float | None] | None = None,
+                        quote_fn: Callable[[str], object] | None = None,
                         bars_fn: Callable[[str], object] | None = None,
-                        fx_fn: Callable[[str], float | None] | None = None,
+                        fx_fn: Callable[[str], object] | None = None,
                         atr_fn: Callable[[object], float | None] | None = None,
                         firewall: Firewall | None = None,
                         max_candidates: int = 10,
@@ -133,12 +148,14 @@ def build_opportunities(items: list[NewsItem], *, preset: str = "normal",
     if preset not in PRESETS:       # fail fast, before any LLM/network spend
         raise ValueError(f"preset must be one of {PRESETS}, got {preset!r}")
     if quote_fn is None or bars_fn is None or fx_fn is None or atr_fn is None:
+        # defaults bind the Quote-returning producers so entry provenance
+        # flows to the record (P2-4); injected bare-float fns keep working
         from ..data.daily import compute_atr, get_daily_bars
-        from ..data.fx import get_fx_rate
-        from ..data.quotes import get_quote
-        quote_fn = quote_fn or get_quote
+        from ..data.fx import get_fx_quote
+        from ..data.quotes import get_quote_result
+        quote_fn = quote_fn or get_quote_result
         bars_fn = bars_fn or get_daily_bars
-        fx_fn = fx_fn or get_fx_rate
+        fx_fn = fx_fn or get_fx_quote
         atr_fn = atr_fn or compute_atr
     firewall = firewall or Firewall()
 
@@ -152,11 +169,12 @@ def build_opportunities(items: list[NewsItem], *, preset: str = "normal",
     accepted, vetoes = [], []
     for agg in aggs:
         if agg.asset == "fx":
-            entry = fx_fn(agg.symbol)
+            quote = fx_fn(agg.symbol)
             bars = bars_fn(f"{agg.symbol}=X")
         else:
-            entry = quote_fn(agg.symbol)
+            quote = quote_fn(agg.symbol)
             bars = bars_fn(agg.symbol)
+        entry, entry_as_of, entry_level, entry_source = _entry_of(quote)
         if entry is None:
             report["no_price"].append(agg.symbol)
             continue
@@ -174,7 +192,9 @@ def build_opportunities(items: list[NewsItem], *, preset: str = "normal",
             symbol=agg.symbol, asset=agg.asset, direction=agg.direction,
             entry_ref=entry, stop=levels.stop, target=levels.target, atr=atr,
             score=agg.score, thesis=agg.thesis, news_ids=agg.news_ids,
-            preset=preset, option_hint=hint, levels_source=levels.source))
+            preset=preset, option_hint=hint, levels_source=levels.source,
+            entry_as_of=entry_as_of, entry_level=entry_level,
+            entry_source=entry_source))
         if decision.opportunity is not None:
             accepted.append(decision.opportunity)
             if decision.codes:      # keep the pre-clamp audit trail

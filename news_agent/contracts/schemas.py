@@ -26,6 +26,10 @@ MACRO_KINDS = ("scheduled", "surprise")
 # staleness is delay_minutes + as_of, and coverage is carried by `source`.
 DATA_LEVELS = ("tick", "close", "unknown")
 QUOTE_STATUS = ("ok", "no_provider", "not_found", "provider_error")
+# verdict prefixes an Opportunity may legally carry; "veto" is deliberately
+# absent — a vetoed candidate never becomes a record (D18)
+FIREWALL_VERDICTS = ("pass", "clamped")
+LEVELS_SOURCES = ("atr", "fallback_pct")
 
 # field name -> allowed enum values (used by validation + schema export)
 _ENUM_FIELDS: dict[str, tuple[str, ...]] = {
@@ -38,6 +42,9 @@ _ENUM_FIELDS: dict[str, tuple[str, ...]] = {
     "kind": MACRO_KINDS,
     "level": DATA_LEVELS,
     "status": QUOTE_STATUS,
+    "entry_level": DATA_LEVELS,
+    # NOT here: "levels_source" ("" on pre-P2 rows would contradict the enum —
+    # the D20 failure mode) and "firewall" (carries a ":<CODES>" suffix).
 }
 
 _NONE = type(None)
@@ -128,14 +135,27 @@ class Opportunity(_Contract):
     score: float
     thesis: str
     news_ids: tuple[str, ...]
-    firewall: str                   # "pass" | "veto:<reason>" | "clamped:<reason>"
+    firewall: str                   # "pass" | "clamped:<CODES>" — vetoes never
+                                    # produce a record (Decision.opportunity=None)
     preset: str                     # conservative | normal | aggressive
     option_hint: Optional[dict] = None  # {expiry_bucket, moneyness, class}
+    # v1.2 additive provenance (P2-4, D5/D10/D18/D25) — defaults are the shim
+    # that keeps every pre-migration row deserializable; never make required.
+    created_at: Optional[str] = None        # storage stamp, ISO8601 UTC
+    entry_as_of: Optional[str] = None       # venue/bar time of entry_ref
+    entry_level: str = "unknown"            # DATA_LEVELS — kind of entry print
+    entry_source: str = ""                  # "finnhub" | "alpaca" | "yfinance" | ""
+    levels_source: str = ""                 # "atr" | "fallback_pct" | "" (pre-P2 rows)
+    firewall_codes: tuple[str, ...] = ()    # structured twin of the verdict suffix
 
     def __post_init__(self) -> None:
         _require(self.asset, ASSET_CLASSES, "asset")
         _require(self.direction, DIRECTIONS, "direction")
         _require(self.preset, PRESETS, "preset")
+        _require(self.firewall.split(":", 1)[0], FIREWALL_VERDICTS, "firewall")
+        _require(self.entry_level, DATA_LEVELS, "entry_level")
+        if self.levels_source:                  # "" = unknown provenance (old row)
+            _require(self.levels_source, LEVELS_SOURCES, "levels_source")
         if self.direction == "long" and not (self.stop < self.entry_ref < self.target):
             raise ValueError("long requires stop < entry_ref < target")
         if self.direction == "short" and not (self.target < self.entry_ref < self.stop):

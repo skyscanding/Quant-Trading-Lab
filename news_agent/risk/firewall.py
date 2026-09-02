@@ -38,6 +38,10 @@ class Candidate:
     preset: str                     # conservative | normal | aggressive
     option_hint: dict | None = None
     levels_source: str = "atr"      # "atr" | "fallback_pct"
+    # entry-price provenance, threaded from the engine's Quote (P2-4)
+    entry_as_of: str | None = None
+    entry_level: str = "unknown"
+    entry_source: str = ""
 
     def __post_init__(self) -> None:
         if self.direction not in DIRECTIONS:
@@ -165,7 +169,10 @@ class Firewall:
             asset=cand.asset, symbol=symbol, direction=cand.direction,
             entry_ref=entry, stop=stop, target=target, atr=atr,
             score=cand.score, thesis=cand.thesis, news_ids=tuple(cand.news_ids),
-            firewall=verdict, preset=cand.preset, option_hint=cand.option_hint)
+            firewall=verdict, preset=cand.preset, option_hint=cand.option_hint,
+            entry_as_of=cand.entry_as_of, entry_level=cand.entry_level,
+            entry_source=cand.entry_source, levels_source=cand.levels_source,
+            firewall_codes=tuple(codes))
         return Decision(opportunity=opp, verdict=verdict, codes=tuple(codes),
                         symbol=symbol, detail="; ".join(details))
 

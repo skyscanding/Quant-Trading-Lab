@@ -26,6 +26,7 @@ COLORS = {
     # meaning
     "negative": "#E02424",
     "positive": "#0E9F6E",
+    "warning": "#B7791F",
     "accent": "#2F6FEB",
     "selection_bg": "#E7EEFD",
 }

@@ -321,7 +321,8 @@ class MainWindow(QWidget):
             "Vetoed candidates keep their reason codes — nothing is silently "
             "discarded. Alerts only; you place trades."))
         self.opp_table = _table(["symbol", "dir", "entry", "stop", "target",
-                                 "score", "firewall", "option hint", "thesis"])
+                                 "score", "firewall", "levels", "when",
+                                 "option hint", "thesis"])
         body.addWidget(self.opp_table)
         return w
 
@@ -484,6 +485,9 @@ class MainWindow(QWidget):
             f"{o.get('entry_ref', 0):.4g}", f"{o.get('stop', 0):.4g}",
             f"{o.get('target', 0):.4g}", f"{o.get('score', 0):.2f}",
             o.get("firewall"),
+            ("pct" if o.get("levels_source") == "fallback_pct"
+             else o.get("levels_source") or "–"),          # D25: visible, not just stored
+            str(o.get("created_at") or "–")[:16],          # D10: "when" column
             (f"{h.get('class')} {h.get('expiry_bucket')} {h.get('moneyness')}"
              if (h := o.get("option_hint")) else "–"),
             o.get("thesis", "")] for o in snap.opportunities],
@@ -589,10 +593,13 @@ class MainWindow(QWidget):
         labels["target"].setText(f"{opp.get('target', 0):.4g}")
         labels["score"].setText(f"{opp.get('score', 0):.2f}")
         firewall = str(opp.get("firewall", "–"))
+        if opp.get("levels_source") == "fallback_pct":
+            firewall += " (pct)"
         labels["firewall"].setText(firewall)
-        fw_color = (COLORS["positive"] if firewall == "pass"
-                   else COLORS["negative"] if firewall.startswith("veto")
-                   else COLORS["text_secondary"])
+        # vetoes never produce a record (D18) — the states are pass / clamped
+        fw_color = (COLORS["positive"] if firewall.startswith("pass")
+                    else COLORS["warning"] if firewall.startswith("clamped")
+                    else COLORS["text_secondary"])
         labels["firewall"].setStyleSheet(f"color: {fw_color}; font-weight: 700;")
         hint = opp.get("option_hint")
         labels["option_hint"].setText(

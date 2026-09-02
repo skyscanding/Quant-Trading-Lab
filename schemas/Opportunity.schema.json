@@ -1,0 +1,113 @@
+{
+  "title": "Opportunity",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "asset": {
+      "type": "string",
+      "enum": [
+        "equity",
+        "etf",
+        "fx",
+        "option"
+      ]
+    },
+    "symbol": {
+      "type": "string"
+    },
+    "direction": {
+      "type": "string",
+      "enum": [
+        "long",
+        "short"
+      ]
+    },
+    "entry_ref": {
+      "type": "number"
+    },
+    "stop": {
+      "type": "number"
+    },
+    "target": {
+      "type": "number"
+    },
+    "atr": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "score": {
+      "type": "number"
+    },
+    "thesis": {
+      "type": "string"
+    },
+    "news_ids": {
+      "type": "array"
+    },
+    "firewall": {
+      "type": "string"
+    },
+    "preset": {
+      "type": "string",
+      "enum": [
+        "conservative",
+        "normal",
+        "aggressive"
+      ]
+    },
+    "option_hint": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "created_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "entry_as_of": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "entry_level": {
+      "type": "string",
+      "enum": [
+        "tick",
+        "close",
+        "unknown"
+      ]
+    },
+    "entry_source": {
+      "type": "string"
+    },
+    "levels_source": {
+      "type": "string"
+    },
+    "firewall_codes": {
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "asset",
+    "symbol",
+    "direction",
+    "entry_ref",
+    "stop",
+    "target",
+    "atr",
+    "score",
+    "thesis",
+    "news_ids",
+    "firewall",
+    "preset"
+  ]
+}

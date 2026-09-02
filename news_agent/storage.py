@@ -80,7 +80,12 @@ CREATE TABLE IF NOT EXISTS opportunities (
     news_ids    TEXT,
     firewall    TEXT NOT NULL,
     preset      TEXT NOT NULL,
-    option_hint TEXT
+    option_hint TEXT,
+    entry_as_of    TEXT,
+    entry_level    TEXT,
+    entry_source   TEXT,
+    levels_source  TEXT,
+    firewall_codes TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_opps_symbol ON opportunities(symbol);
 CREATE INDEX IF NOT EXISTS idx_opps_created ON opportunities(created_at);
@@ -147,6 +152,13 @@ class RecordStore:
             try:
                 self.conn.execute(f"ALTER TABLE backtest_reports "
                                   f"ADD COLUMN {column} INTEGER DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+        for column in ("entry_as_of", "entry_level", "entry_source",
+                       "levels_source", "firewall_codes"):    # P2-4 provenance
+            try:
+                self.conn.execute(f"ALTER TABLE opportunities "
+                                  f"ADD COLUMN {column} TEXT")
             except sqlite3.OperationalError:
                 pass
         self.conn.commit()
@@ -237,48 +249,62 @@ class RecordStore:
                          d["entry_ref"], d["stop"], d["target"], d["atr"],
                          d["score"], d["thesis"], json.dumps(d["news_ids"]),
                          d["firewall"], d["preset"],
-                         json.dumps(d["option_hint"])))
+                         json.dumps(d["option_hint"]),
+                         d.get("entry_as_of"), d.get("entry_level"),
+                         d.get("entry_source"), d.get("levels_source"),
+                         json.dumps(d.get("firewall_codes") or [])))
         self.conn.executemany(
             "INSERT INTO opportunities (id, created_at, asset, symbol, "
             "direction, entry_ref, stop, target, atr, score, thesis, news_ids, "
-            "firewall, preset, option_hint) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "firewall, preset, option_hint, entry_as_of, entry_level, "
+            "entry_source, levels_source, firewall_codes) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET entry_ref=excluded.entry_ref, "
             "stop=excluded.stop, target=excluded.target, atr=excluded.atr, "
             "score=excluded.score, thesis=excluded.thesis, "
             "news_ids=excluded.news_ids, firewall=excluded.firewall, "
-            "preset=excluded.preset, option_hint=excluded.option_hint",
+            "preset=excluded.preset, option_hint=excluded.option_hint, "
+            "entry_as_of=excluded.entry_as_of, entry_level=excluded.entry_level, "
+            "entry_source=excluded.entry_source, "
+            "levels_source=excluded.levels_source, "
+            "firewall_codes=excluded.firewall_codes",
             rows)
         self.conn.commit()
         return len(rows)
 
-    def recent_opportunities(self, limit: int = 50) -> list:
+    @staticmethod
+    def _decode_opportunity_row(row) -> "object":
+        """DB row -> Opportunity. NULLs in the P2-4 provenance columns are
+        DROPPED (not passed as None) so the contract's defaults apply — this
+        is what keeps every pre-migration row deserializable (D5)."""
         from .contracts.schemas import Opportunity
+        d = dict(row)
+        d["news_ids"] = json.loads(d["news_ids"] or "[]")
+        d["option_hint"] = json.loads(d["option_hint"] or "null")
+        d["firewall_codes"] = json.loads(d.get("firewall_codes") or "[]")
+        for k in ("created_at", "entry_as_of", "entry_level", "entry_source",
+                  "levels_source"):
+            if d.get(k) is None:
+                d.pop(k, None)
+        return Opportunity.from_dict(d)
+
+    def recent_opportunities(self, limit: int = 50) -> list:
         cur = self.conn.execute(
             "SELECT * FROM opportunities ORDER BY created_at DESC, score DESC "
             "LIMIT ?", (limit,))
-        out = []
-        for r in cur.fetchall():
-            d = dict(r)
-            d.pop("created_at", None)
-            d["news_ids"] = json.loads(d["news_ids"] or "[]")
-            d["option_hint"] = json.loads(d["option_hint"] or "null")
-            out.append(Opportunity.from_dict(d))
-        return out
+        return [self._decode_opportunity_row(r) for r in cur.fetchall()]
 
     def opportunities_since_days(self, days: int) -> list:
         """(Opportunity, created_at) pairs stored in the last ``days`` —
-        the backtest replay's input."""
-        from .contracts.schemas import Opportunity
+        the backtest replay's input. The record also carries ``created_at``
+        (D10); the pair shape is kept for existing consumers."""
         cur = self.conn.execute(
             "SELECT * FROM opportunities WHERE created_at >= "
             "datetime('now', ?) ORDER BY created_at", (f"-{int(days)} days",))
         out = []
         for r in cur.fetchall():
-            d = dict(r)
-            created = d.pop("created_at")
-            d["news_ids"] = json.loads(d["news_ids"] or "[]")
-            d["option_hint"] = json.loads(d["option_hint"] or "null")
-            out.append((Opportunity.from_dict(d), created))
+            record = self._decode_opportunity_row(r)
+            out.append((record, dict(r)["created_at"]))
         return out
 
     # --- macro events (W2-F1/E1) --------------------------------------------

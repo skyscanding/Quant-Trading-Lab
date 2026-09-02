@@ -1,0 +1,28 @@
+{
+  "title": "ApiState",
+  "type": "object",
+  "properties": {
+    "generated_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "session": {
+      "type": "string"
+    },
+    "monitor_status": {
+      "type": "object"
+    },
+    "watchlist": {
+      "type": "array"
+    },
+    "opportunities": {
+      "type": "array"
+    },
+    "macro": {
+      "type": "array"
+    }
+  },
+  "required": []
+}

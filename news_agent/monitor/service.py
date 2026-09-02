@@ -423,7 +423,10 @@ class MonitorService:
                     title=(f"{opp.direction.upper()} {opp.symbol} "
                            f"@{opp.entry_ref:.4g} (score {opp.score:.2f})"),
                     detail=(f"stop {opp.stop:.4g} target {opp.target:.4g} "
-                            f"[{opp.firewall}] {opp.thesis}"),
+                            f"[{opp.firewall}]"
+                            + (" (pct)" if opp.levels_source == "fallback_pct"
+                               else "")
+                            + f" {opp.thesis}"),
                     at=now.isoformat()))
             self._bump(failures, "persist", True, now)
         except Exception:  # noqa: BLE001  (storage hiccup: keep the loop alive)
