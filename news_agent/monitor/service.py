@@ -404,6 +404,16 @@ class MonitorService:
         self._items_cache = list(items or [])
         failures = getattr(self, "_failures", {})
 
+        # persist per-story enrichment (D11) as its own side-effect domain, so a
+        # storage fault reads as "enrichment failing", not "news failing"
+        if self._items_cache:
+            try:
+                self.store.save_news_items(self._items_cache)
+                self._bump(failures, "enrichment", True, now)
+            except Exception:  # noqa: BLE001
+                log.exception("news enrichment persist failed")
+                self._bump(failures, "enrichment", False, now)
+
         # each side-effect domain tracks its own degradation — a DB bug must
         # not masquerade as "news failing" (wrong operator diagnosis)
         try:

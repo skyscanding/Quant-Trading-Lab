@@ -43,6 +43,7 @@ def analyze_and_signal(headlines: list[Headline], cfg, *,
         ledger = Ledger(cfg.db_path)
         registry = Registry.load(cfg, ledger=ledger)
     analysis_report: dict = {}
+    items: list = []
     try:
         items = analyze_headlines(headlines, registry, report=analysis_report,
                                   validate_fn=validate_fn)
@@ -57,6 +58,17 @@ def analyze_and_signal(headlines: list[Headline], cfg, *,
             ledger.close()
 
     report.update(analysis=analysis_report, engine=result.report)
+
+    # Persist per-story enrichment so Opportunity.news_ids resolve back to the
+    # sentiment/direction/thesis that produced them (D11). Fail-open: a storage
+    # hiccup must never sink a run that already analyzed and is about to export.
+    if items and getattr(cfg, "db_path", None) is not None:
+        try:
+            from ..storage import RecordStore
+            with RecordStore(cfg.db_path) as store:
+                store.save_news_items(items)
+        except Exception:  # noqa: BLE001
+            log.warning("could not persist news enrichment", exc_info=True)
 
     path = None
     if out_dir is not None:

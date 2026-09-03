@@ -135,6 +135,20 @@ CREATE TABLE IF NOT EXISTS agent_state (
     value      TEXT NOT NULL,        -- JSON
     updated_at TEXT NOT NULL
 );
+-- P2-4b: per-story LLM enrichment, keyed by content_hash so it attaches to the
+-- same logical story as the news_items row; url index lets Opportunity.news_ids
+-- (bare URLs) resolve back to the sentiment/direction/thesis that produced them.
+CREATE TABLE IF NOT EXISTS news_enrichment (
+    content_hash TEXT PRIMARY KEY,
+    url          TEXT,
+    sentiment    REAL,
+    direction    TEXT,
+    tickers      TEXT,               -- JSON array
+    asset_class  TEXT,
+    thesis       TEXT,
+    updated_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_enrich_url ON news_enrichment(url);
 """
 
 
@@ -237,6 +251,68 @@ class RecordStore:
             rows)
         self.conn.commit()
         return len(rows)
+
+    # --- news enrichment (P2-4b, D11) ---------------------------------------
+    def save_news_items(self, items: list) -> int:
+        """Upsert per-story LLM enrichment (sentiment/direction/tickers/…).
+
+        Keyed by ``compute_content_hash(title)`` so it attaches to the same
+        story as the ``news_items`` row; accepts contract ``NewsItem``s.
+        """
+        from .models import compute_content_hash
+        now = utcnow().isoformat()
+        rows = [(compute_content_hash(it.title), it.url, it.sentiment,
+                 it.direction, json.dumps(list(it.tickers)), it.asset_class,
+                 it.thesis, now) for it in items]
+        self.conn.executemany(
+            "INSERT INTO news_enrichment (content_hash, url, sentiment, "
+            "direction, tickers, asset_class, thesis, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(content_hash) DO UPDATE SET url=excluded.url, "
+            "sentiment=excluded.sentiment, direction=excluded.direction, "
+            "tickers=excluded.tickers, asset_class=excluded.asset_class, "
+            "thesis=excluded.thesis, updated_at=excluded.updated_at",
+            rows)
+        self.conn.commit()
+        return len(rows)
+
+    def news_items_by_url(self, urls: tuple) -> list:
+        """Rehydrate enriched ``NewsItem``s for the given URLs, joining the base
+        ``news_items`` row when present.
+
+        Reconstructs through the frozen ``NewsItem`` constructor so the enum
+        vocabulary is re-validated on read. Fail-open: any bad row (e.g. an
+        out-of-vocabulary ``direction``) degrades the whole call to ``[]`` with
+        a warning rather than raising into ``ui/state.py``.
+        """
+        from .contracts.schemas import NewsItem
+        if not urls:
+            return []
+        try:
+            placeholders = ",".join("?" * len(urls))
+            cur = self.conn.execute(
+                "SELECT e.url AS url, e.sentiment AS sentiment, "
+                "e.direction AS direction, e.tickers AS tickers, "
+                "e.asset_class AS asset_class, e.thesis AS thesis, "
+                "n.title AS title, n.vendor AS vendor, n.section AS section, "
+                "n.published AS published, n.score AS score "
+                "FROM news_enrichment e LEFT JOIN news_items n "
+                "ON e.content_hash = n.content_hash "
+                f"WHERE e.url IN ({placeholders})", tuple(urls))
+            out = []
+            for r in cur.fetchall():
+                d = dict(r)
+                out.append(NewsItem(
+                    title=d["title"] or "", url=d["url"], vendor=d["vendor"] or "",
+                    section=d["section"] or "", published=d["published"],
+                    age_hours=None, score=d["score"], sentiment=d["sentiment"],
+                    direction=d["direction"],
+                    tickers=tuple(json.loads(d["tickers"] or "[]")),
+                    asset_class=d["asset_class"], thesis=d["thesis"] or ""))
+            return out
+        except Exception as exc:  # noqa: BLE001  (fail-open into the read path)
+            log.warning("news_items_by_url failed: %s", exc)
+            return []
 
     # --- opportunities (W2-F1) ----------------------------------------------
     def save_opportunities(self, opps: list) -> int:

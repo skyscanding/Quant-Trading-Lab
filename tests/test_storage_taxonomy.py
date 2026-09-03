@@ -194,3 +194,45 @@ def test_new_fields_round_trip(tmp_path):
     assert o.levels_source == "fallback_pct"
     assert o.firewall_codes == ("STOP_CLAMPED",)
     assert o.created_at                                   # storage stamped it
+
+
+# --- news_enrichment (P2-4b, D11) --------------------------------------------
+
+def test_news_items_round_trip(store):
+    """Enrichment survives save -> lookup-by-url through the frozen NewsItem."""
+    from tests.factories import make_item
+    item = make_item(url="https://ex.com/nvda", score=8.0, sentiment=0.7,
+                     direction="long", tickers=["NVDA"], asset_class="equity",
+                     thesis="AI capex accelerating")
+    assert store.save_news_items([item]) == 1
+    got = store.news_items_by_url((item.url,))
+    assert len(got) == 1
+    it = got[0]
+    assert it.url == "https://ex.com/nvda"
+    assert it.sentiment == pytest.approx(0.7)
+    assert it.direction == "long"
+    assert it.tickers == ("NVDA",)
+    assert it.asset_class == "equity"
+    assert it.thesis == "AI capex accelerating"
+
+
+def test_news_items_by_url_empty_and_unknown(store):
+    from tests.factories import make_item
+    assert store.news_items_by_url(()) == []
+    store.save_news_items([make_item(url="https://ex.com/a", direction="long")])
+    assert store.news_items_by_url(("https://ex.com/never",)) == []
+
+
+def test_news_items_by_url_bad_vocab_fails_open(store, caplog):
+    """A directly-written out-of-vocabulary row degrades to [] + warning,
+    never an exception into the read path (ui/state.py)."""
+    store.conn.execute(
+        "INSERT INTO news_enrichment (content_hash, url, sentiment, direction, "
+        "tickers, asset_class, thesis, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+        ("deadbeef", "https://ex.com/bad", 0.1, "sideways", "[]", "equity", "t",
+         "2026-09-02T00:00:00+00:00"))
+    store.conn.commit()
+    with caplog.at_level("WARNING"):
+        got = store.news_items_by_url(("https://ex.com/bad",))
+    assert got == []
+    assert any("news_items_by_url" in r.message for r in caplog.records)
