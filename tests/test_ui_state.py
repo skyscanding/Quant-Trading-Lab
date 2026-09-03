@@ -94,3 +94,19 @@ def test_opportunity_carries_created_at(store):
     store.save_opportunities([make_opp()])
     snap = ui_state.build_api_state(store, now_fn=now_fn)
     assert snap.opportunities[0].get("created_at")        # D10: stamp survives
+
+
+# --- P2-4d: a failed panel read is visible, not a quiet empty market (D19) ----
+
+def test_section_error_is_reported(store, monkeypatch):
+    monkeypatch.setattr(store, "recent_opportunities",
+                        lambda *a, **k: (_ for _ in ()).throw(Exception("boom")))
+    snap = ui_state.build_api_state(store, now_fn=now_fn)
+    assert snap.opportunities == ()                  # degraded to empty
+    assert "opportunities" in snap.section_errors    # ...but the break is surfaced
+
+
+def test_no_section_errors_when_all_read_ok(store):
+    store.save_opportunities([make_opp()])
+    snap = ui_state.build_api_state(store, now_fn=now_fn)
+    assert snap.section_errors == ()

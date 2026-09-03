@@ -151,6 +151,8 @@ class MainWindow(QWidget):
         self.session_badge = QLabel("session: –")
         self.preset_badge = QLabel("preset: –")
         self.running_badge = QLabel("stopped")
+        self.errors_badge = QLabel("")           # D19: shown only when a read fails
+        self.errors_badge.setVisible(False)
         for b in (self.session_badge, self.preset_badge, self.running_badge):
             b.setStyleSheet(_BADGE.format(bg=COLORS["header_bg"],
                                           fg=COLORS["text_secondary"]))
@@ -162,7 +164,8 @@ class MainWindow(QWidget):
 
         lay.addWidget(title)
         lay.addSpacing(12)
-        for w in (self.session_badge, self.preset_badge, self.running_badge):
+        for w in (self.session_badge, self.preset_badge, self.running_badge,
+                  self.errors_badge):
             lay.addWidget(w)
         lay.addStretch(1)
         lay.addWidget(self.pause_btn)
@@ -479,6 +482,16 @@ class MainWindow(QWidget):
         bg, fg = _RUNNING_COLORS[running]
         self.running_badge.setStyleSheet(_BADGE.format(bg=bg, fg=fg))
         self.pause_btn.setText("Pause monitor" if running else "Resume monitor")
+
+        errs = getattr(snap, "section_errors", ())
+        self.errors_badge.setVisible(bool(errs))
+        if errs:                                 # D19: a broken read is not a quiet market
+            self.errors_badge.setText("⚠ read errors: " + ", ".join(errs))
+            self.errors_badge.setToolTip(
+                "These panels failed to load from the store and may be showing "
+                "stale or empty data — check logs, keys, and the database.")
+            self.errors_badge.setStyleSheet(_BADGE.format(
+                bg=COLORS["header_bg"], fg=COLORS.get("negative", "#E02424")))
 
         _fill(self.opp_table, [[
             o.get("symbol"), o.get("direction"),

@@ -26,26 +26,31 @@ def build_api_state(store: RecordStore, *, extra_status: dict | None = None,
     """Assemble the UI snapshot from the store. Never raises — a failing
     section degrades to empty rather than blanking the whole UI."""
     now = now_fn()
-    monitor = _safe(lambda: store.state_get("monitor", {}) or {}, {})
+    errors: list[str] = []
+    monitor = _safe(lambda: store.state_get("monitor", {}) or {}, {},
+                    "monitor", errors)
     status = {k: monitor.get(k) for k in _MONITOR_KEYS}
     status.update(extra_status or {})
 
     watchlist = _safe(lambda: [
         {"symbol": sym, **info}
-        for sym, info in sorted(store.watchlist_states().items())], [])
+        for sym, info in sorted(store.watchlist_states().items())], [],
+        "watchlist", errors)
     opportunities = _safe(lambda: [
-        o.to_dict() for o in store.recent_opportunities(limit=20)], [])
+        o.to_dict() for o in store.recent_opportunities(limit=20)], [],
+        "opportunities", errors)
     macro = _safe(lambda: [
         e.to_dict() for e in store.macro_events_between(
             (now - timedelta(days=1)).isoformat(),
-            (now + timedelta(days=7)).isoformat())], [])
+            (now + timedelta(days=7)).isoformat())], [], "macro", errors)
     return ApiState(
         generated_at=now.isoformat(),
         session=str(monitor.get("session") or "unknown"),
         monitor_status=status,
         watchlist=tuple(watchlist),
         opportunities=tuple(opportunities),
-        macro=tuple(macro))
+        macro=tuple(macro),
+        section_errors=tuple(errors))
 
 
 def model_registry_rows(cfg) -> list[dict]:
@@ -74,9 +79,10 @@ def cost_ledger_rows(db_path) -> tuple[list[dict], float]:
         return [dict(r) for r in ledger.stats()], ledger.total_cost()
 
 
-def _safe(fn, default):
+def _safe(fn, default, section, errors):
     try:
         return fn()
     except Exception:  # noqa: BLE001  (one broken section must not blank the UI)
-        log.exception("api-state section failed")
+        log.exception("api-state section %r failed", section)
+        errors.append(section)      # surface the break (D19) — empty != quiet
         return default

@@ -229,6 +229,9 @@ class ApiState(_Contract):
     watchlist: tuple[dict, ...] = ()
     opportunities: tuple[dict, ...] = ()
     macro: tuple[dict, ...] = ()
+    # names of sections whose read failed this snapshot — an empty table caused
+    # by a broken store must never look like a genuinely quiet market (D19)
+    section_errors: tuple[str, ...] = ()
 
 
 # --- Quote (market-data provenance, P2-1) ------------------------------------
