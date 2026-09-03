@@ -79,6 +79,24 @@
     },
     "thesis": {
       "type": "string"
+    },
+    "weight_source": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "llm_rank",
+        "keyword",
+        "default",
+        null
+      ]
+    },
+    "evidence_weight": {
+      "type": [
+        "number",
+        "null"
+      ]
     }
   },
   "required": [

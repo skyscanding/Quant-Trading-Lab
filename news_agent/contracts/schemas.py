@@ -30,6 +30,9 @@ QUOTE_STATUS = ("ok", "no_provider", "not_found", "provider_error")
 # absent — a vetoed candidate never becomes a record (D18)
 FIREWALL_VERDICTS = ("pass", "clamped")
 LEVELS_SOURCES = ("atr", "fallback_pct")
+# where a story's score came from — only "llm_rank" scores may serve as
+# evidence weight in the signal engine (D17); "keyword" is relevance only
+WEIGHT_SOURCES = ("llm_rank", "keyword", "default")
 
 # field name -> allowed enum values (used by validation + schema export)
 _ENUM_FIELDS: dict[str, tuple[str, ...]] = {
@@ -43,6 +46,7 @@ _ENUM_FIELDS: dict[str, tuple[str, ...]] = {
     "level": DATA_LEVELS,
     "status": QUOTE_STATUS,
     "entry_level": DATA_LEVELS,
+    "weight_source": WEIGHT_SOURCES,   # Optional -> exporter adds null (D20 fix)
     # NOT here: "levels_source" ("" on pre-P2 rows would contradict the enum —
     # the D20 failure mode) and "firewall" (carries a ":<CODES>" suffix).
 }
@@ -108,10 +112,16 @@ class NewsItem(_Contract):
     tickers: tuple[str, ...] = ()          # validated symbols
     asset_class: Optional[str] = None      # equity | etf | fx | option
     thesis: str = ""
+    # v2.1 additive (P2-4c, D17): provenance of `score`, so relevance can
+    # never masquerade as directional conviction downstream
+    weight_source: Optional[str] = None    # WEIGHT_SOURCES | None (untagged)
+    evidence_weight: Optional[float] = None  # usable weight iff llm_rank
 
     def __post_init__(self) -> None:
         _require(self.direction, DIRECTIONS, "direction", optional=True)
         _require(self.asset_class, ASSET_CLASSES, "asset_class", optional=True)
+        _require(self.weight_source, WEIGHT_SOURCES, "weight_source",
+                 optional=True)
         for a in self.affects:
             if a.get("channel") is not None:
                 _require(a.get("channel"), CHANNELS, "affects.channel")

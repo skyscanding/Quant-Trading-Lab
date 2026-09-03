@@ -109,12 +109,17 @@ def _gate_tickers(tickers: list[str], validate_fn: Callable[[str], bool]) -> tup
 
 
 def _to_newsitem(h: Headline, **enrich) -> NewsItem:
+    weight_source = getattr(h, "weight_source", None)
     return NewsItem(
         title=h.title, url=h.url, vendor=h.vendor, section=h.section,
         published=h.published.isoformat() if h.published else None,
         age_hours=h.age_hours, score=h.score, reason=h.reason,
         keyword_hits=tuple(h.keyword_hits), affects=tuple(h.affects),
-        alternates=tuple(h.alternates), **enrich)
+        alternates=tuple(h.alternates),
+        weight_source=weight_source,
+        # a score of unknown origin is relevance at best, never evidence (D17)
+        evidence_weight=h.score if weight_source is not None else None,
+        **enrich)
 
 
 def analyze_headlines(headlines: list[Headline], registry, *,

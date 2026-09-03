@@ -55,6 +55,7 @@ class Headline:
     # Populated later in the pipeline:
     alternates: list[dict] = field(default_factory=list)   # dupes: {vendor,url}
     score: float | None = None         # 0-10 relevance/materiality from the ranker
+    weight_source: str | None = None   # "llm_rank" | "keyword" — who set score
     reason: str = ""                   # one-line justification from the ranker
     keyword_hits: list[str] = field(default_factory=list)  # cheap cross-check
     affects: list[dict] = field(default_factory=list)      # portfolio: {ticker,channel}

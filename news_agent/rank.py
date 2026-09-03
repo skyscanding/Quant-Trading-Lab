@@ -47,6 +47,7 @@ def _apply_keyword_scores(headlines: list[Headline], interests: list[str]) -> No
         h.keyword_hits = hits
         if h.score is None:
             h.score = score
+            h.weight_source = "keyword"     # relevance only — never evidence (D17)
             if hits:
                 h.reason = "keyword match: " + ", ".join(hits[:4])
 
@@ -211,6 +212,7 @@ def _rank_with_llm(headlines: list[Headline], cfg: Config, report: dict) -> bool
     for i, h in enumerate(headlines):
         if i in scores:
             h.score = scores[i]["score"]
+            h.weight_source = "llm_rank"
             h.reason = scores[i]["reason"]
             h.affects = scores[i]["affects"]
     log.info("%s (%s) scored %d/%d headlines across %d chunks (%d failed)",

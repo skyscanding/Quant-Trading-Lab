@@ -34,8 +34,9 @@ def test_two_bullish_stories_aggregate_long():
     o = res.opportunities[0]
     assert isinstance(o, Opportunity)
     assert o.symbol == "NVDA" and o.direction == "long"
-    # net = (8*.8 + 6*.6)/14 = 0.71428; two stories -> x0.85
-    assert o.score == pytest.approx(0.60714, rel=1e-3)
+    # D17: relevance scores (8, 6) no longer weight direction — untagged
+    # items weigh uniformly: net = (.8+.6)/2 = 0.7; two stories -> x0.85
+    assert o.score == pytest.approx(0.595, rel=1e-3)
     assert o.news_ids == ("https://x/1", "https://x/2")
     assert o.thesis == "AI demand"           # highest-weight story's thesis
     # ATR path: entry 100, atr 2, normal preset

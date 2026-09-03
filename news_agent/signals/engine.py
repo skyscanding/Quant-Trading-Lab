@@ -65,6 +65,16 @@ def _aggregate(items: list[NewsItem], report: dict) -> list[_Agg]:
         for sym in dict.fromkeys(t.strip().upper() for t in item.tickers if t.strip()):
             buckets.setdefault(sym, []).append(item)
 
+    # D17: only LLM-ranked scores may weight direction. A batch mixing weight
+    # origins degrades to uniform weights — comparing a keyword hit-count
+    # against an LLM conviction score is meaningless.
+    sources = sorted({it.weight_source or "default" for it in items})
+    report["weight_source"] = sources
+    mixed = len({s for s in sources if s != "default"}) > 1
+    if mixed:
+        log.warning("mixed weight sources %s — falling back to uniform "
+                    "evidence weights", sources)
+
     aggs: list[_Agg] = []
     for sym, group in buckets.items():
         num = den = 0.0
@@ -77,7 +87,14 @@ def _aggregate(items: list[NewsItem], report: dict) -> list[_Agg]:
                           "short": -DEFAULT_SIGNED}.get(it.direction)
             if signed is None:
                 continue                        # evidence only, not directional
-            weight = it.score if it.score and it.score > 0 else DEFAULT_WEIGHT
+            # evidence weight, never the relevance score (D17); `is not None`,
+            # not truthiness — 0.0 means "weightless", not "use the default"
+            if (not mixed and it.weight_source == "llm_rank"
+                    and it.evidence_weight is not None
+                    and it.evidence_weight >= 0):
+                weight = it.evidence_weight
+            else:
+                weight = DEFAULT_WEIGHT
             num += weight * signed
             den += weight
             if signed > 0:
