@@ -252,3 +252,25 @@ def test_new_opportunity_fields_are_optional_with_safe_defaults():
 def test_bad_entry_level_rejected():
     with pytest.raises(ValueError):
         sc.Opportunity(**_opp_kwargs(entry_level="stale"))
+
+
+# --- P2-4c: relevance is not evidence weight (D17) ---------------------------
+
+def test_newsitem_weight_fields_round_trip():
+    item = sc.NewsItem(title="t", url="u", vendor="v", section="Markets",
+                       published=None, age_hours=None, score=7.0,
+                       weight_source="llm_rank", evidence_weight=7.0)
+    got = sc.NewsItem.from_dict(item.to_dict())
+    assert got.weight_source == "llm_rank"
+    assert got.evidence_weight == 7.0
+
+
+def test_newsitem_weight_source_vocabulary():
+    with pytest.raises(ValueError):
+        sc.NewsItem(title="t", url="u", vendor="v", section="Markets",
+                    published=None, age_hours=None, score=None,
+                    weight_source="vibes")
+    # None = untagged (pre-P2 producer) — always legal
+    item = sc.NewsItem(title="t", url="u", vendor="v", section="Markets",
+                       published=None, age_hours=None, score=None)
+    assert item.weight_source is None and item.evidence_weight is None

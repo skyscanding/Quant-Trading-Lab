@@ -122,3 +122,25 @@ def test_salvages_truncated_json():
     out = an.analyze_headlines(_headlines(2), reg, validate_fn=lambda t: True)
     assert out[0].direction == "long" and out[0].tickers == ("NVDA",)
     assert out[1].direction is None           # the truncated item degrades cleanly
+
+
+# --- P2-4c: weight provenance flows Headline -> NewsItem (D17) ---------------
+
+def test_weight_provenance_copied_to_newsitem():
+    reg = FakeRegistry(_resp([{"id": 0, "sentiment": 0.5, "direction": "long",
+                               "tickers": [], "asset_class": "equity",
+                               "thesis": "t"}]))
+    [h] = _headlines(1)
+    h.score, h.weight_source = 7.5, "llm_rank"
+    [item] = an.analyze_headlines([h], reg, validate_fn=lambda t: True)
+    assert item.weight_source == "llm_rank"
+    assert item.evidence_weight == 7.5
+
+
+def test_untagged_headline_yields_untagged_item():
+    reg = FakeRegistry(available=False)            # keyword-fallback mode
+    [h] = _headlines(1)
+    h.score = 4.0                                  # scored, origin unknown
+    [item] = an.analyze_headlines([h], reg, validate_fn=lambda t: True)
+    assert item.weight_source is None
+    assert item.evidence_weight is None            # unknown origin != evidence

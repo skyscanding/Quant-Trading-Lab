@@ -58,3 +58,26 @@ def test_article_id_extraction():
     aid = gnews.article_id("https://news.google.com/rss/articles/CBMiABC123?oc=5")
     assert aid == "CBMiABC123"
     assert gnews.article_id("https://example.com/x") is None
+
+
+# --- P2-4c: rankers tag WHERE a score came from (D17) ------------------------
+
+def test_keyword_scores_tagged_as_keyword():
+    from news_agent.models import Headline
+    from news_agent import rank
+    h = Headline(title="Fed hikes rates again", url="https://x/1",
+                 vendor="R", section="Markets", published=None)
+    rank._apply_keyword_scores([h], ["fed", "rates"])
+    assert h.score is not None
+    assert h.weight_source == "keyword"
+
+
+def test_llm_scores_keep_existing_tag_untouched_by_keyword_pass():
+    from news_agent.models import Headline
+    from news_agent import rank
+    h = Headline(title="Fed hikes rates", url="https://x/1",
+                 vendor="R", section="Markets", published=None)
+    h.score, h.weight_source = 9.0, "llm_rank"     # already ranked by the LLM
+    rank._apply_keyword_scores([h], ["fed"])       # fallback pass runs after
+    assert h.score == 9.0
+    assert h.weight_source == "llm_rank"           # not downgraded

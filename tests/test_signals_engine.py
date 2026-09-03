@@ -299,3 +299,69 @@ def test_engine_accepts_bare_float_quotes():
         fx_fn=lambda s: None, atr_fn=lambda b: None)
     [opp] = result.opportunities
     assert opp.entry_level == "unknown" and opp.entry_source == ""
+
+
+# --- P2-4c: relevance scores must not decide direction (D17) -----------------
+
+def _w_item(url, sentiment, *, weight_source=None, evidence_weight=None,
+            score=8.0):
+    from news_agent.contracts.schemas import NewsItem
+    return NewsItem(title=url, url=url, vendor="v", section="Markets",
+                    published=None, age_hours=0.5, score=score,
+                    sentiment=sentiment,
+                    direction="long" if sentiment > 0 else "short",
+                    tickers=("NVDA",), asset_class="equity",
+                    weight_source=weight_source,
+                    evidence_weight=evidence_weight)
+
+
+def _run_engine(items):
+    from news_agent.signals import engine
+    return engine.build_opportunities(
+        items, quote_fn=lambda s: 100.0, bars_fn=lambda s: None,
+        fx_fn=lambda s: None, atr_fn=lambda b: None)
+
+
+def test_keyword_weights_do_not_decide_direction():
+    """Keyword-hit counts are relevance, not conviction — two opposing
+    stories weighted 2.0 vs 10.0 by keyword hits must read as dissent."""
+    items = [
+        _w_item("https://x/k1", +0.8, weight_source="keyword",
+                evidence_weight=2.0, score=2.0),
+        _w_item("https://x/k2", -0.8, weight_source="keyword",
+                evidence_weight=10.0, score=10.0),
+    ]
+    result = _run_engine(items)
+    assert not result.opportunities            # emits a SHORT today (D17)
+    assert "NVDA" in result.report["no_consensus"]
+
+
+def test_zero_evidence_weight_is_respected():
+    """evidence_weight 0.0 means "weightless", not "give it the default 5.0"
+    — the truthiness inversion must not resurrect the story."""
+    items = [
+        _w_item("https://x/s1", -0.5, weight_source="llm_rank",
+                evidence_weight=2.0),
+        _w_item("https://x/s2", -0.5, weight_source="llm_rank",
+                evidence_weight=2.0),
+        _w_item("https://x/l1", +0.9, weight_source="llm_rank",
+                evidence_weight=0.0),
+    ]
+    result = _run_engine(items)
+    [opp] = result.opportunities
+    assert opp.direction == "short"            # inverted guard flips this
+
+
+def test_mixed_weight_sources_fall_back_to_uniform(caplog):
+    import logging
+    items = [
+        _w_item("https://x/m1", +0.8, weight_source="llm_rank",
+                evidence_weight=10.0),
+        _w_item("https://x/m2", -0.8, weight_source="keyword",
+                evidence_weight=2.0, score=2.0),
+    ]
+    with caplog.at_level(logging.WARNING, logger="news_agent.signals.engine"):
+        result = _run_engine(items)
+    assert not result.opportunities            # uniform weights -> dead heat
+    assert result.report["weight_source"] == ["keyword", "llm_rank"]
+    assert any("weight" in r.message for r in caplog.records)
