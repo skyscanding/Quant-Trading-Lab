@@ -94,8 +94,8 @@ Phase 2 (the repair program — runs in this order, each step re-verified):
 | 3 | P2-2 | Make every price fetch fill in the passport | Fable | ✅ Done (2026-09-02) |
 | 4 | P2-3 | Stop permanent blacklisting; make a dead price feed raise an alarm instead of silence; cap how long one check can stall the loop | Fable | ✅ Done (2026-09-02) |
 | 5 | P2-4 | Save the passport with each idea (old saved ideas must still open); show *when* each idea was created in the app | Fable | ✅ Done (2026-09-02) |
-| 6 | P2-4b | Keep the news analysis that justified each idea, so "why?" is answerable after a restart | Opus | ☐ Not started |
-| 7 | P2-4c | Stop a relevance score from doubling as evidence strength (it could mint a wrong short) | Fable | ☐ Not started |
+| 6 | P2-4b | Keep the news analysis that justified each idea, so "why?" is answerable after a restart | Opus | ✅ Done (2026-09-02) |
+| 7 | P2-4c | Stop a relevance score from doubling as evidence strength (it could mint a wrong short) | Fable | ✅ Done (2026-09-02) |
 | 8 | P2-4d | When a data panel breaks, show a badge — never a silently empty screen | Opus | ☐ Not started |
 | 9 | P2-5 | Fix the London/New York date mix-up that flatters currency backtests | Fable | ☐ Not started |
 | 10 | P2-5b/5c/5d/5e | Smaller repairs: overnight session bookkeeping, news-age freshness, garbage-price limits, remembering news across restarts | Mixed | ☐ Not started |

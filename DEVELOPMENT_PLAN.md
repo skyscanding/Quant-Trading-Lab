@@ -295,7 +295,7 @@ global CLAUDE.md rule).
 | **P2-3** | Definitive-only symbol cache + TTL + `save_key` cache clear (D1); price-stage `_bump` (D2); snapshot budget + `wait_for` tick bound (D16); per-symbol timestamps + snapshot-valued baseline (D28) | `[FABLE/high]` | **done ✅** (`a1c7ad5` RED, `a19d5f0` GREEN; evidence: docs/testing/p2-3.tdd.md) |
 | **P2-4** | Persist provenance on `Opportunity` (defaulted fields + idempotent ALTER), `created_at` surfaced, `FIREWALL_VERDICTS` + `firewall_codes`, `levels_source` stored **and rendered** (D5, D10, D18, D25) | `[FABLE/high]` | **done ✅** (`2f04569` RED, `be1a0fd` GREEN; evidence: docs/testing/p2-4.tdd.md) |
 | **P2-4b** | `news_enrichment` table + save/lookup, wired from signals run + monitor (D11) | `[OPUS/med]` | **done ✅** |
-| **P2-4c** | `weight_source`/`evidence_weight` on `NewsItem`; engine uses LLM weights only; fix zero-score inversion (D17) | `[FABLE/high]` | pending |
+| **P2-4c** | `weight_source`/`evidence_weight` on `NewsItem`; engine uses LLM weights only; fix zero-score inversion (D17) | `[FABLE/high]` | **done ✅** (`6fde560` RED, `e8ab020` GREEN; evidence: docs/testing/p2-4c.tdd.md) |
 | **P2-4d** | `ApiState.section_errors` + UI badge — broken store ≠ quiet market (D19) | `[OPUS/med]` | pending |
 | **P2-5** | Replay grades in the **frame's own calendar** — kills the FX look-ahead that flatters autonomy promotion (D4); sweep key alignment as free cleanup | `[FABLE/high]` | pending |
 | **P2-5b** | `sessions.session_instance` ET-anchored baseline key, fail-open to previous key (D13) — **test in EST** | `[FABLE/med]` | pending |
