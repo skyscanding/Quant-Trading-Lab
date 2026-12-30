@@ -27,7 +27,9 @@ The sandbox integration requires a separate local `.env` in the repository root.
 
 ## Stock selection
 
-The latest experiment combines 20-day breakouts, DTR expansion, 63-session excess returns and ATR sizing under one cash limit. See the [DTR study](dev/claude/09-result.md), [screen](dev/claude/09-results/explore.html), [selection code](app/gridapp/selection.py) and [tests](app/tests/test_selection.py). Open the HTML locally to inspect historical signals. The public view omits raw price columns.
+The [entry filter study](dev/claude/10-result.md) tests SPY trend and historical index membership against the ATR-sized portfolio. It includes stress periods, cash restarts, 2022 attribution and links to the public repositories reviewed.
+
+The underlying strategy combines 20-day breakouts, DTR expansion, 63-session excess returns and ATR sizing under one cash limit. See the [DTR study](dev/claude/09-result.md), [screen](dev/claude/09-results/explore.html), [selection code](app/gridapp/selection.py) and [tests](app/tests/test_selection.py). Open the HTML locally to inspect historical signals. The public view omits raw price columns.
 
 To replay the selection study with your own data, supply `research/history/daily.csv` and `research/universe/<SYMBOL>_daily.csv`. From `app`, run `python -m gridapp.selection` with the project environment active. This rebuilds local ledgers for the independent verification script. The original daily data and order-level ledgers are excluded from this public snapshot.
 
@@ -40,3 +42,7 @@ To replay the selection study with your own data, supply `research/history/daily
 The published results are simulations on a selected universe. Performance depends on transaction costs, price coverage and fill assumptions. There is no guarantee of profitability. The public checkout includes derived results, offline tests and a simulated assessment fixture. Local credentials, broker state, research caches and third-party price feeds are omitted. Tests that require those external snapshots skip when absent.
 
 For the research scripts, supply your own data in `research/history` and `research/universe`. See [history](app/gridapp/history.py), [symbol coverage](app/gridapp/universe.py) and [hourly bar validation](app/gridapp/replay.py) for expected fields, calendar and split conventions.
+
+## License
+
+The original software on this branch is available under the [MIT License](LICENSE). Third-party packages and external datasets retain their own terms.
