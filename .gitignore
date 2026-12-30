@@ -1,30 +1,39 @@
-# Python
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.claude/
+
+.venv/
+venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
-.coverage
-htmlcov/
-.mypy_cache/
 .ruff_cache/
+.mypy_cache/
+.coverage*
+htmlcov/
 
-# Virtualenv
-.venv/
-venv/
-
-# Secrets & local overrides
-.env
-/models.yaml          # packaged default is news_agent/llm/models.yaml; keep user override out of VCS
-
-# Runtime data / outputs
-output/
+# Local broker state, logs and raw research caches
+state/
 *.db
-*.sqlite
-.gnews_cache.json
-
-# Legacy prototype (separate project with its own git history)
-news-agent/
-
-# OS
+*.db-*
+*.sqlite*
+*.log
+*.pkl
+*.pickle
 Thumbs.db
 .DS_Store
+
+# External market data and local reports
+/research/
+/dev/claude/05-results/*
+!/dev/claude/05-results/market_months.csv
+/dev/claude/06-results/by_symbol/
+/dev/claude/09-results/trades.csv
+/dev/claude/09-results/equity.csv
+/dev/claude/09-results/breakouts.csv
