@@ -114,7 +114,7 @@ def inputs():
     return {d: pools[d] for d in calendar if d in pools}, spy
 
 
-def simulate(pools, spy, rule, bps, threshold=THRESHOLD):
+def simulate(pools, spy, rule, bps, threshold=THRESHOLD, *, settlements=None):
     cash = equity = t.CASH
     held, rows, ledger = {}, [], []
     dates = list(pools)
@@ -122,12 +122,23 @@ def simulate(pools, spy, rule, bps, threshold=THRESHOLD):
         prior = pools[before]
         use = (equity - cash) / equity
         orders = plan(prior, held, cash, rule, threshold)
+        credit, settled, requested = D(0), [], len(orders)
+        # Non-trade corporate actions settle after the execution budget is fixed.
+        for symbol, value in (settlements or {}).get(d, {}).items():
+            orders.pop(symbol, None)
+            if symbol in held:
+                if not value.is_finite() or value < 0:
+                    raise rp.InputError("Invalid corporate action value.")
+                credit += held.pop(symbol) * value
+                settled.append(symbol)
         held, cash, trades = execute(prior, pools[d], held, cash, orders, D(bps) / 10000)
+        cash += credit
         new = cash + sum(qty * pools[d][s].price for s, qty in held.items())
         traded = sum((r["qty"] * r["price"] for r in trades), D(0))
         rows.append(dict(day=d, ret=new / equity - 1, use=use, turnover=traded/equity,
                          matched=use * (spy[d] / spy[before] - 1), equity=new, cash=cash,
-                         fills=len(trades), rejected=len(orders)-len(trades), names=len(held)))
+                         fills=len(trades), rejected=requested-len(trades), names=len(held),
+                         settled=settled))
         ledger.extend(dict(signal=before, execution=d, rule=rule, **r) for r in trades)
         equity = new
     return rows, ledger

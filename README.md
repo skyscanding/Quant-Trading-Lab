@@ -27,6 +27,8 @@ The sandbox integration requires a separate local `.env` in the repository root.
 
 ## Stock selection
 
+The [expanded stock study](dev/claude/11-result.md) tests DTR on historical S&P 500 membership, including former constituents. The original 30-stock performance deteriorated sharply when the universe expanded. See the [weak-market comparison](dev/claude/11-results/regimes.csv) or open the [interactive snapshot](dev/claude/11-results/explore.html) locally. Run `python dev/claude/11-verify.py` from the repository root to check the published tables offline.
+
 The [entry filter study](dev/claude/10-result.md) tests SPY trend and historical index membership against the ATR-sized portfolio. It includes stress periods, cash restarts, 2022 attribution and links to the public repositories reviewed.
 
 The underlying strategy combines 20-day breakouts, DTR expansion, 63-session excess returns and ATR sizing under one cash limit. See the [DTR study](dev/claude/09-result.md), [screen](dev/claude/09-results/explore.html), [selection code](app/gridapp/selection.py) and [tests](app/tests/test_selection.py). Open the HTML locally to inspect historical signals. The public view omits raw price columns.
