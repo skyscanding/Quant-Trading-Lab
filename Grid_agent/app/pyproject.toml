@@ -1,0 +1,13 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Bug and safety rules only: `ruff check` must stay quiet unless something is wrong.
+select = ["F", "E4", "E7", "E9", "B", "BLE", "S", "ASYNC", "PLE"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "B"]

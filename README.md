@@ -1,4 +1,13 @@
-# News_agent
+# Quant Trading Lab
+
+Two independent Python projects share this repository.
+
+- [Grid Agent](Grid_agent/README.md) contains a Webull sandbox application and offline grid, trend and stock selection experiments. Start with the [trend study](Grid_agent/dev/claude/08-result.md).
+- [News Agent](#news-agent) monitors news and evaluates market signals. Its package and commands remain at the repository root.
+
+Each project has its own dependencies, tests and configuration. News signals do not route orders into Grid Agent. Published research is historical simulation.
+
+## News Agent
 
 A fused **news → market-signal** agent: it pulls financial news from many
 sources, ranks it with LLMs, converts high-conviction stories into directional

@@ -1,0 +1,6 @@
+* text=auto eol=lf
+# Replay inputs and recorded evidence must retain their original bytes.
+*.csv -text whitespace=cr-at-eol
+*.json -text whitespace=cr-at-eol
+*.html -text whitespace=cr-at-eol
+*.png binary
